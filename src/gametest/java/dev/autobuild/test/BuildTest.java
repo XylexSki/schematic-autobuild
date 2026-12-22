@@ -13,6 +13,8 @@ import fi.dy.masa.litematica.schematic.placement.SchematicPlacement;
 import fi.dy.masa.litematica.selection.AreaSelection;
 import fi.dy.masa.litematica.selection.Box;
 import fi.dy.masa.litematica.world.SchematicWorldHandler;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -27,12 +29,14 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerConnection;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.minecraft.SharedConstants;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractScrollArea;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.events.ContainerEventHandler;
 import net.minecraft.client.gui.screens.ConfirmScreen;
+import net.minecraft.client.gui.screens.DisconnectedScreen;
 import net.minecraft.client.gui.screens.inventory.ContainerScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -41,6 +45,7 @@ import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.server.packs.PackType;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.inventory.ClickType;
@@ -65,6 +70,10 @@ public final class BuildTest implements FabricClientGameTest {
 	private float lastPitch;
 	private int turns;
 	private volatile String badCamera;
+	private volatile BlockPos viewBlock;
+	private volatile int viewTicks;
+	private float viewYaw;
+	private float viewPitch;
 
 	@Override
 	public void runTest(ClientGameTestContext context) {
@@ -79,6 +88,7 @@ public final class BuildTest implements FabricClientGameTest {
 		});
 		FakeMarket.register();
 		ClientTickEvents.END_CLIENT_TICK.register(this::watchCamera);
+		ClientTickEvents.END_CLIENT_TICK.register(this::watchView);
 		// Slow drawing would starve the server, which then never finishes loading the world.
 		context.getInput().resizeWindow(320, 240);
 		context.runOnClient(mc -> mc.options.menuBackgroundBlurriness().set(0));
@@ -96,6 +106,7 @@ public final class BuildTest implements FabricClientGameTest {
 		tests.put("wrong", this::neverBreaks);
 		tests.put("printer", this::printerDoesNotWalk);
 		tests.put("creative", this::creative);
+		tests.put("hold", this::holdsTheView);
 		tests.put("menu", this::menuRows);
 		tests.put("food", this::eatsAndBuysFood);
 		tests.put("market", this::ordersThenAuction);
@@ -134,7 +145,11 @@ public final class BuildTest implements FabricClientGameTest {
 			System.out.println("PASSED stops after leaving the world");
 		}
 		if (only.isEmpty() || only.contains("server")) {
-			dedicatedServer();
+			try {
+				dedicatedServer();
+			} catch (IOException e) {
+				throw new UncheckedIOException(e);
+			}
 		}
 	}
 
@@ -462,6 +477,7 @@ public final class BuildTest implements FabricClientGameTest {
 		draw(true);
 		context.getInput().pressKey(GLFW.GLFW_KEY_B);
 		context.waitTicks(3);
+		typesValues();
 		scroll(0.62);
 		context.takeScreenshot("menu-supplies");
 		scroll(1);
@@ -486,6 +502,107 @@ public final class BuildTest implements FabricClientGameTest {
 		saved.load();
 		check(saved.support.get() == Blocks.PACKED_ICE && saved.debug.get(), "the menu did not save");
 		context.getInput().resizeWindow(320, 240);
+	}
+
+	private void typesValues() {
+		check(!isListed("Hold aim (ms)") && !isListed("Buy limit"), "shows options of something that is off");
+		context.takeScreenshot("menu-hold-off");
+		context.runOnClient(mc -> {
+			EditBox box = (EditBox) widget("Block count value");
+			// The cursor goes to the first character in sight.
+			box.onClick(new MouseButtonEvent(box.getX() + 4, box.getY() + 6, new MouseButtonInfo(0, 0)), false);
+			check(box.getValue().equals("6400") && box.getCursorPosition() == 0, "Block count has " + box.getValue() + ", but shows it from character " + box.getCursorPosition());
+		});
+		click("Hold aim");
+		check(isListed("Hold aim (ms)") && isListed("Hold aim (ms) value"), "Hold aim shows no slider and box");
+		type("Hold aim (ms) value", "135");
+		check(AutoBuild.config().holdAimTime.text().equals("135"), "typed 135, got " + AutoBuild.config().holdAimTime.text());
+		type("Hold aim (ms) value", "5000");
+		context.takeScreenshot("menu-hold-on");
+		check(AutoBuild.config().holdAimTime.text().equals("135"), "5000 is too much, got " + AutoBuild.config().holdAimTime.text());
+		context.getInput().pressKey(GLFW.GLFW_KEY_ENTER);
+		context.waitTicks(2);
+		check(context.computeOnClient(mc -> ((EditBox) widget("Hold aim (ms) value")).getValue()).equals("135"), "Enter does not show the value that counts");
+		type("Hold aim (ms) value", "");
+		context.getInput().pressKey(GLFW.GLFW_KEY_BACKSPACE);
+		click("Hold aim (ms)");
+		context.runOnClient(mc -> AutoBuild.config().holdAimTime.set(135, 135));
+		type("Place delay (ticks) high", "33");
+		type("Place delay (ticks) low", "11");
+		type("Place delay (ticks) high", "50");
+		check(AutoBuild.config().placeDelay.text().equals("11 - 33"), "place delay is " + AutoBuild.config().placeDelay.text());
+		context.waitTicks(2);
+		context.takeScreenshot("menu-typed");
+		click("Take breaks");
+		check(!isListed("Block count") && !isListed("Break (minutes)"), "still shows the break options");
+		click("Take breaks");
+		check(isListed("Block count"), "the break options do not come back");
+		context.runOnClient(mc -> AutoBuild.config().supplies.set(Config.Supplies.DONUT));
+		context.waitTicks(3);
+		check(isListed("Buy limit") && isListed("Use orders") && !isListed("Home slot"), "wrong options for DonutSMP");
+	}
+
+	private void type(String box, String text) {
+		click(box);
+		context.getInput().typeChars(text);
+		context.waitTicks(2);
+	}
+
+	private boolean isListed(String name) {
+		return context.computeOnClient(mc -> ((ContainerEventHandler) mc.screen.children().getFirst()).children().stream()
+			.flatMap(row -> ((ContainerEventHandler) row).children().stream()).anyMatch(widget -> ((AbstractWidget) widget).getMessage().getString().equals(name)));
+	}
+
+	/** The view stays for the set time after a piston when a normal block comes next, and only then. */
+	private void holdsTheView() {
+		int off = ticksUntilTurn("stone", false, 1000);
+		int zero = ticksUntilTurn("stone", true, 0);
+		int half = ticksUntilTurn("stone", true, 500);
+		int full = ticksUntilTurn("stone", true, 1000);
+		int facing = ticksUntilTurn("oak_log[axis=y]", true, 1000);
+		System.out.println("CHECKED hold aim, ticks until the camera turns: off " + off + ", 0 ms " + zero + ", 500 ms " + half + ", 1000 ms " + full + ", next block has a direction " + facing);
+		check(off < 8 && zero < 8, "waits although hold aim is off or 0");
+		check(half >= 10 && half < 18 && full >= 20 && full < 28, "does not hold for the set time");
+		check(facing < 18, "holds before another block with a direction");
+	}
+
+	private int ticksUntilTurn(String second, boolean hold, int ms) {
+		fresh();
+		Map<BlockPos, String> blocks = new LinkedHashMap<>();
+		blocks.put(at(0, 0, 0), "piston[facing=up]");
+		blocks.put(at(0, 1, 0), second);
+		// Only makes the box bigger, so there is room to stand in it.
+		blocks.put(at(3, 0, 3), "air");
+		SchematicPlacement placement = place("hold " + second + " " + hold + " " + ms, blocks, at(nextX, GROUND, 0));
+		give(blocks);
+		context.runOnClient(mc -> {
+			AutoBuild.config().holdAim.set(hold);
+			AutoBuild.config().holdAimTime.set(ms, ms);
+		});
+		BlockPos piston = at(nextX, GROUND, 0);
+		viewTicks = -1;
+		viewBlock = piston;
+		start(placement, piston.offset(2, 0, 2));
+		finish(placement.getName());
+		viewBlock = null;
+		compare(placement);
+		return viewTicks;
+	}
+
+	/** Counts the ticks from the first block until the camera leaves it. */
+	private void watchView(Minecraft mc) {
+		if (viewBlock == null || mc.level == null || mc.level.getBlockState(viewBlock).isAir()) {
+			return;
+		}
+		if (viewTicks < 0) {
+			viewTicks = 0;
+			viewYaw = mc.player.getYRot();
+			viewPitch = mc.player.getXRot();
+		} else if (Math.hypot(Mth.wrapDegrees(mc.player.getYRot() - viewYaw), mc.player.getXRot() - viewPitch) < 4) {
+			viewTicks++;
+		} else {
+			viewBlock = null;
+		}
 	}
 
 	private void scroll(double part) {
@@ -706,7 +823,7 @@ public final class BuildTest implements FabricClientGameTest {
 	}
 
 	/** Asks first, then builds over a real connection. */
-	private void dedicatedServer() {
+	private void dedicatedServer() throws IOException {
 		context.runOnClient(mc -> AutoBuild.config().allowedServers.clear());
 		try (TestDedicatedServerContext dedicated = context.worldBuilder().createServer(); TestServerConnection connection = dedicated.connect()) {
 			server = dedicated;
@@ -726,8 +843,53 @@ public final class BuildTest implements FabricClientGameTest {
 			waitFor(() -> state() == State.RUNNING, "starts after the answer");
 			finish("server");
 			compare(placement);
+			suppliesOnServer("plain names");
+			coloredItemNames(true);
+			suppliesOnServer("colored names");
+			coloredItemNames(false);
 			System.out.println("PASSED server");
 		}
+	}
+
+	/** Every way to get food and blocks, over a real connection: the server disconnects for a wrong character in a command. */
+	private void suppliesOnServer(String name) {
+		server.runOnServer(s -> s.getPlayerList().op(s.getPlayerList().getPlayers().getFirst().nameAndId()));
+		for (Config.Supplies supplies : List.of(Config.Supplies.GIVE, Config.Supplies.DONUT, Config.Supplies.HUGO)) {
+			fresh();
+			FakeMarket.LISTINGS.put("steak stack", List.of(FakeMarket.stack(Items.COOKED_BEEF, 64, "$ 30K")));
+			FakeMarket.LISTINGS.put("block of quartz", List.of(FakeMarket.stack(Items.QUARTZ_BLOCK, 16, "$ 1K")));
+			SchematicPlacement placement = place(name + " " + supplies, Map.of(at(0, 0, 0), "quartz_block", at(3, 0, 3), "quartz_block"), at(nextX, GROUND, 0));
+			context.runOnClient(mc -> {
+				AutoBuild.config().supplies.set(supplies);
+				AutoBuild.config().autoEat.set(Config.Food.STEAK);
+				AutoBuild.config().debug.set(true);
+			});
+			start(placement, at(nextX + 1, GROUND, 1));
+			waitFor(() -> state() != State.RUNNING, name + " " + supplies);
+			String kicked = context.computeOnClient(mc -> mc.screen instanceof DisconnectedScreen ? mc.screen.getNarrationMessage().getString() : "");
+			check(kicked.isEmpty(), name + ", " + supplies + ": " + kicked);
+			finish(placement.getName());
+			compare(placement);
+			check(FakeMarket.LOG.contains("/ah steak stack") && (supplies == Config.Supplies.GIVE || FakeMarket.LOG.contains("/ah block of quartz")), "asked for " + FakeMarket.LOG);
+		}
+	}
+
+	/** A resource pack that puts color codes into item names, as many packs do. */
+	private void coloredItemNames(boolean on) throws IOException {
+		var loaded = context.computeOnClient(mc -> {
+			Path pack = mc.getResourcePackDirectory().resolve("colored");
+			Files.createDirectories(pack.resolve("assets/minecraft/lang"));
+			int format = SharedConstants.getCurrentVersion().packVersion(PackType.CLIENT_RESOURCES).major();
+			Files.writeString(pack.resolve("pack.mcmeta"), "{\"pack\":{\"description\":\"\",\"min_format\":" + format + ",\"max_format\":" + format + "}}");
+			Files.writeString(pack.resolve("assets/minecraft/lang/en_us.json"),
+				"{\"item.minecraft.cooked_beef\":\"\\u00a76Steak\",\"block.minecraft.quartz_block\":\"\\u00a7lBlock of Quartz\"}");
+			mc.getResourcePackRepository().reload();
+			check(on ? mc.getResourcePackRepository().addPack("file/colored") : mc.getResourcePackRepository().removePack("file/colored"), "no resource pack");
+			return mc.reloadResourcePacks();
+		});
+		waitFor(loaded::isDone, "resource pack loads");
+		context.waitTicks(20);
+		check(context.computeOnClient(mc -> new ItemStack(Items.COOKED_BEEF).getItemName().getString()).equals(on ? "\u00a76Steak" : "Steak"), "resource pack is not " + on);
 	}
 
 	// ---- helpers ----

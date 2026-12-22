@@ -8,7 +8,9 @@ import dev.autobuild.Setting;
 import fi.dy.masa.litematica.gui.GuiMainMenu;
 import fi.dy.masa.litematica.schematic.placement.SchematicPlacement;
 import fi.dy.masa.malilib.gui.GuiBase;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.ContainerObjectSelectionList;
@@ -48,7 +50,7 @@ public final class BuilderScreen extends Screen {
 	@Override
 	protected void init() {
 		double scroll = rows == null ? 0 : rows.scrollAmount();
-		panel = Math.min(190, (width - 3 * GAP) / 2);
+		panel = Math.min(210, (width - 3 * GAP) / 2);
 		rows = addRenderableWidget(new Rows());
 		rows.setScrollAmount(scroll);
 		addRenderableWidget(Button.builder(Component.literal(AutoBuild.toggleKey()), b -> minecraft.setScreen(new KeyBindsScreen(this, minecraft.options)))
@@ -78,6 +80,7 @@ public final class BuilderScreen extends Screen {
 
 	@Override
 	public void tick() {
+		rows.update();
 		run.setMessage(Component.literal(switch (builder.state()) {
 			case OFF -> "Start";
 			case RUNNING -> "Pause";
@@ -163,11 +166,25 @@ public final class BuilderScreen extends Screen {
 	}
 
 	private final class Rows extends ContainerObjectSelectionList<SettingRow> {
+		private final Map<Setting, SettingRow> made = new HashMap<>();
+		private List<Setting> shown = List.of();
+
 		Rows() {
 			super(BuilderScreen.this.minecraft, panel, BuilderScreen.this.height - 2 * GAP - HEADER, GAP + HEADER, 22);
 			setX(GAP);
 			centerListVertically = false;
-			config.all.forEach(setting -> addEntry(SettingRow.of(setting), SettingRow.height(setting)));
+			update();
+		}
+
+		/** Options that belong to another one only show while that one is on. */
+		void update() {
+			List<Setting> now = config.all.stream().filter(config::isShown).toList();
+			if (!now.equals(shown)) {
+				shown = now;
+				clearEntries();
+				now.forEach(setting -> addEntry(made.computeIfAbsent(setting, SettingRow::of), SettingRow.height(setting)));
+				setScrollAmount(scrollAmount());
+			}
 		}
 
 		@Override

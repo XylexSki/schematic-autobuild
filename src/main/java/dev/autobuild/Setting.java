@@ -164,7 +164,7 @@ public abstract sealed class Setting {
 			return lo + random.nextDouble() * (hi - lo);
 		}
 
-		/** Rounds to the step, clamps to the limits and puts the two ends in order. */
+		/** Rounds, clamps to the limits and puts the two ends in order. */
 		public void set(double a, double b) {
 			a = tidy(a);
 			b = range ? tidy(b) : a;
@@ -176,8 +176,22 @@ public abstract sealed class Setting {
 			if (Double.isNaN(value)) {
 				throw new IllegalArgumentException("Not a number");
 			}
-			double steps = Math.round((Math.clamp(value, min, max) - min) / step);
-			return Math.clamp(Math.round((min + steps * step) * 1000) / 1000.0, min, max);
+			// Finer than the slider, so a typed value stays as it is.
+			double parts = step < 1 ? 100 : 1;
+			return Math.round(Math.clamp(value, min, max) * parts) / parts;
+		}
+
+		/** Takes typed text for the low or the high end, which moves the other end when needed. Returns false and changes nothing for anything but a number inside the limits. */
+		public boolean type(String text, boolean low) {
+			if (!text.strip().matches("-?\\d+(\\.\\d*)?")) {
+				return false;
+			}
+			double value = Double.parseDouble(text.strip());
+			if (value < min || value > max) {
+				return false;
+			}
+			set(low ? value : Math.min(value, lo), low ? Math.max(value, hi) : value);
+			return true;
 		}
 
 		@Override
@@ -190,7 +204,7 @@ public abstract sealed class Setting {
 			return range ? show(lo) + " - " + show(hi) : show(lo);
 		}
 
-		private static String show(double value) {
+		public static String show(double value) {
 			return value == Math.rint(value) ? String.valueOf((long) value) : String.valueOf(value);
 		}
 

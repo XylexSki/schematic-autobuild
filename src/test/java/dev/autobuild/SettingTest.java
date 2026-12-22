@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Random;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -35,14 +36,97 @@ class SettingTest {
 	@Test
 	void badValuesKeepTheDefaultAndGoodOnesAreKeptInsideTheLimits() throws Exception {
 		Path file = dir.resolve("autobuild.json");
-		Files.writeString(file, "{\"placeDelayTicks\": \"fast\", \"holdAimMs\": 0, \"aimSpeed\": [500, -3], \"takeBreaks\": [], \"planTimeMs\": 20}");
+		Files.writeString(file, "{\"placeDelayTicks\": \"fast\", \"holdAimMs\": 150, \"holdAimAfterMs\": -5, \"aimSpeed\": [500, -3], \"takeBreaks\": [], \"planTimeMs\": 20}");
 		Config config = new Config(file);
 		config.load();
 		assertEquals("4 - 8", config.placeDelay.text());
-		assertEquals(100, config.holdAim.asInt());
+		assertEquals(0, config.holdAimTime.asInt());
 		assertEquals("2 - 90", config.aimSpeed.text());
 		assertTrue(config.breaks.get());
 		assertEquals(20, config.planTime.asInt());
+	}
+
+	@Test
+	void anOldHoldAimValueDoesNotReplaceTheNewDefault() throws Exception {
+		Path file = dir.resolve("autobuild.json");
+		Files.writeString(file, "{\"holdAimMs\": 150}");
+		Config config = new Config(file);
+		config.load();
+		assertFalse(config.holdAim.get());
+		assertEquals(200, config.holdAimTime.asInt());
+	}
+
+	@Test
+	void typedValuesAreExactAndSurviveSaving() {
+		Config config = new Config(dir.resolve("autobuild.json"));
+		assertTrue(config.buyLimit.type("1234567", true));
+		assertTrue(config.holdAimTime.type(" 135 ", true));
+		assertTrue(config.priceLimit.type("1.25", true));
+		assertTrue(config.layerFall.type("-7", true));
+		config.save();
+		Config again = new Config(dir.resolve("autobuild.json"));
+		again.load();
+		assertEquals("1234567", again.buyLimit.text());
+		assertEquals("135", again.holdAimTime.text());
+		assertEquals("1.25", again.priceLimit.text());
+		assertEquals("-7", again.layerFall.text());
+		for (String bad : new String[] {"", "-", "abc", "1e3", "NaN", "0x10", "5f", "1001", "-1", "99999999999999999999"}) {
+			assertFalse(config.holdAimTime.type(bad, true), bad);
+			assertEquals("135", config.holdAimTime.text());
+		}
+	}
+
+	@Test
+	void typedRangesStayInOrder() {
+		Setting.Num delay = new Config(dir).placeDelay;
+		assertTrue(delay.type("6", true));
+		assertEquals("6 - 8", delay.text());
+		assertTrue(delay.type("20", false));
+		assertEquals("6 - 20", delay.text());
+		assertTrue(delay.type("30", true));
+		assertEquals("30 - 30", delay.text());
+		assertTrue(delay.type("10", false));
+		assertEquals("10 - 10", delay.text());
+		assertFalse(delay.type("41", false));
+		assertEquals("10 - 10", delay.text());
+	}
+
+	@Test
+	void optionsShowOnlyWhileTheyDoSomething() {
+		Config config = new Config(dir);
+		List<Setting> hidden = List.of(config.holdAimTime, config.useOrders, config.orderWait, config.priceLimit, config.buyLimit, config.blockFamily, config.useHome,
+			config.homeSlot, config.useBackup, config.backupSlot, config.layerFailsafe, config.layerFall, config.commandDelay);
+		assertEquals(hidden, config.all.stream().filter(setting -> !config.isShown(setting)).toList());
+		config.breaks.set(false);
+		config.ghostStop.set(false);
+		assertFalse(config.isShown(config.blockCount) || config.isShown(config.breakMinutes) || config.isShown(config.ghostCount));
+		config.holdAim.set(true);
+		assertTrue(config.isShown(config.holdAimTime));
+
+		config.autoEat.set(Config.Food.STEAK);
+		assertTrue(config.isShown(config.buyLimit) && config.isShown(config.priceLimit) && config.isShown(config.commandDelay));
+		assertFalse(config.isShown(config.useOrders) || config.isShown(config.useHome));
+		config.autoEat.set(Config.Food.OFF);
+		config.useHome.set(true);
+		config.useBackup.set(true);
+		assertFalse(config.isShown(config.homeSlot), "no homes without supplies");
+		config.supplies.set(Config.Supplies.GIVE);
+		assertTrue(config.isShown(config.useBackup) && config.isShown(config.layerFall));
+		assertFalse(config.isShown(config.homeSlot) || config.isShown(config.backupSlot) || config.isShown(config.buyLimit));
+		for (Config.Supplies server : List.of(Config.Supplies.DONUT, Config.Supplies.HUGO)) {
+			config.supplies.set(server);
+			hidden.stream().forEach(setting -> assertTrue(config.isShown(setting), setting.label));
+		}
+		config.useOrders.set(false);
+		config.useBackup.set(false);
+		config.layerFailsafe.set(false);
+		assertFalse(config.isShown(config.orderWait) || config.isShown(config.backupSlot) || config.isShown(config.layerFall));
+	}
+
+	@Test
+	void commandsNeverHoldCharactersThatAServerDisconnectsFor() {
+		assertEquals("ah golden carrot stack", Typing.clean("ah \u00a76\u00a7lgolden \u00a7rcarrot\u007f stack\n\u0001\u00a7"));
+		assertEquals("give @s minecraft:stone 64", Typing.clean("give @s minecraft:stone 64"));
 	}
 
 	@Test

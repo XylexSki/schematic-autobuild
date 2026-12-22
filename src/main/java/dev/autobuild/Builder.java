@@ -54,7 +54,8 @@ public final class Builder {
 	private static final int REFUSALS_PER_BLOCK = 3;
 	private static final int MISSES_PER_BLOCK = 8;
 	private static final int SPEED_WINDOW = 100;
-	private static final int FACING_EXTRA_TICKS = 1;
+	/** The server has to know the view before the click. Pistons and observers use the head rotation, which it updates one tick later. */
+	private static final int FACING_TICKS = 4;
 	/** Leaves room for a whole golden carrot. */
 	private static final int HUNGRY = 14;
 	private static final int EAT_AGAIN_TICKS = 10;
@@ -84,6 +85,8 @@ public final class Builder {
 	private Layer noClimb;
 	private int jobEnds;
 	private int clickAt;
+	/** Hold aim: until then, only the next block with a direction may turn the camera. */
+	private int viewUntil;
 	private int holdUntil;
 	private int retryAt;
 	private int breakUntil;
@@ -504,7 +507,7 @@ public final class Builder {
 		}
 		job = targets.near(player, auto ? layer : null, tick, deadline);
 		if (job != null) {
-			jobEnds = tick + JOB_TICKS;
+			jobEnds = Math.max(tick, viewUntil) + JOB_TICKS;
 			say("Building", false);
 			work(player);
 		} else if (targets.isNearDone()) {
@@ -555,7 +558,7 @@ public final class Builder {
 	}
 
 	private void walk(LocalPlayer player, Layer layer, boolean onTop, long deadline) {
-		if (!placed.isEmpty() || waitForItems(layer)) {
+		if (tick < viewUntil || !placed.isEmpty() || waitForItems(layer)) {
 			// What was just placed may open or close a way.
 			return;
 		}
@@ -667,9 +670,11 @@ public final class Builder {
 			}
 			return;
 		}
-		boolean exact = cell.status != Status.CLICK && Fit.hasDirection(cell.wanted);
-		// Pistons and observers use the head rotation, which the server updates one tick after it hears about it.
-		int holdTicks = exact ? Math.max(1, ticks(config.holdAim.lo())) + FACING_EXTRA_TICKS : 0;
+		boolean exact = isFacing(cell);
+		if (!exact && tick < viewUntil) {
+			return;
+		}
+		int holdTicks = exact ? FACING_TICKS : 0;
 		if (click.jump() != null) {
 			jump(player, cell, click, exact, holdTicks);
 			return;
@@ -691,6 +696,10 @@ public final class Builder {
 		if (ready && tick >= clickAt) {
 			click(player, cell, click.sneak());
 		}
+	}
+
+	private static boolean isFacing(Cell cell) {
+		return cell.status != Status.CLICK && Fit.hasDirection(cell.wanted);
 	}
 
 	/** Builds below the player's own feet, to get higher together with the wall. */
@@ -738,6 +747,9 @@ public final class Builder {
 		int due = tick + SETTLE_TICKS + Math.min(40, info == null ? 0 : ticks(info.getLatency()));
 		placed.add(new Placed(cell, before, due));
 		clickAt = tick + (int) Math.round(config.placeDelay.sample(random));
+		if (config.holdAim.get() && isFacing(cell)) {
+			viewUntil = tick + ticks(config.holdAimTime.lo());
+		}
 		drop(due - tick + 1);
 	}
 

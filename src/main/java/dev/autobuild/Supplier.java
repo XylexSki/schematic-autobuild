@@ -2,6 +2,8 @@ package dev.autobuild;
 
 import dev.autobuild.Config.Supplies;
 import dev.autobuild.Market.Offer;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -19,6 +21,7 @@ import net.minecraft.client.gui.screens.inventory.ContainerScreen;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.locale.Language;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.ClickType;
@@ -41,7 +44,17 @@ final class Supplier {
 	private static final int NO_AUCTION_TICKS = 6000;
 	/** A menu that a slow server opens this late is still an answer to our command. */
 	private static final int LATE_TICKS = 600;
+	/** The game's own English names. Resource packs and other languages change what the player sees, and /ah would not find that. */
+	private static final Map<String, String> ENGLISH = new HashMap<>();
 	private static final Pattern CONFIRM = Pattern.compile("\\b(confirm|accept)\\b", Pattern.CASE_INSENSITIVE);
+
+	static {
+		try (InputStream names = Language.class.getResourceAsStream("/assets/minecraft/lang/en_us.json")) {
+			Language.loadFromJson(names, ENGLISH::put);
+		} catch (IOException | RuntimeException e) {
+			AutoBuild.LOG.error("Cannot read the English item names. /ah gets the shown names instead", e);
+		}
+	}
 
 	private final Minecraft mc = Minecraft.getInstance();
 	private final Config config;
@@ -161,7 +174,7 @@ final class Supplier {
 		String id = BuiltInRegistries.ITEM.getKey(item).getPath();
 		switch (to) {
 			case ORDERS -> typing.type("order");
-			case AUCTION -> typing.type("ah " + Market.search(family ? Market.family(id).replace('_', ' ') : name(item),
+			case AUCTION -> typing.type("ah " + Market.search(family ? Market.family(id).replace('_', ' ') : ENGLISH.getOrDefault(item.getDescriptionId(), name(item)),
 				plan == null || amount >= item.getDefaultMaxStackSize()));
 			case GIVE -> typing.type("give @s " + BuiltInRegistries.ITEM.getKey(item) + " " + Math.min(amount, 5 * item.getDefaultMaxStackSize()));
 			default -> {

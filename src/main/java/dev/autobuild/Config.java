@@ -80,8 +80,12 @@ public final class Config {
 		"Split each layer like a pizza between you and the players close to the build. You do your slice first, then help with the rest.");
 	public final Bool alwaysShift = new Bool("alwaysShift", "Always shift", true,
 		"Crouch for every placement. When off, it only crouches to click on chests, doors and other blocks that would open.");
-	public final Num holdAim = Num.one("holdAimMs", "Hold aim (ms)", 150, 100, 500, 10,
-		"How long to keep looking the same way before placing a block that has a direction. The server needs this time to know where you look.");
+	public final Bool holdAim = new Bool("holdAim", "Hold aim", false,
+		"Keep looking the same way for a moment after placing a block that has a direction.");
+	// Not "holdAimMs": older files have that one, with another meaning and another default.
+	public final Num holdAimTime = Num.one("holdAimAfterMs", "Hold aim (ms)", 200, 0, 1000, 10,
+		"Hold the raised facing view for this long after placing a facing block before exiting to a normal block. Default 200 ms."
+			+ " Set to 0 to exit as soon as the raised return is recorded.");
 	public final Num facingSpeed = Num.one("facingSpeed", "Facing speed", 1, 1, 4, 1,
 		"Turns this many times faster for blocks that have a direction.");
 	public final Num placeDelay = Num.range("placeDelayTicks", "Place delay (ticks)", 4, 8, 1, 40, 1,
@@ -155,7 +159,7 @@ public final class Config {
 	public final Num commandDelay = Num.range("commandDelaySeconds", "Command delay (s)", 1, 2, 0.5, 5, 0.1,
 		"Time to type a whole command.");
 
-	public final List<Setting> all = List.of(mode, startLayer, teamwork, alwaysShift, holdAim, facingSpeed, placeDelay, breaks, blockCount,
+	public final List<Setting> all = List.of(mode, startLayer, teamwork, alwaysShift, holdAim, holdAimTime, facingSpeed, placeDelay, breaks, blockCount,
 		breakMinutes, ghostStop, ghostCount, aimSpeed, varyAim, smoothCamera, planTime, inputStop, openWait, inventorySpeed, clickSwaps,
 		hotbarDelay, eagleLead, offhandTotem, autoEat, supplies, useOrders, orderWait, priceLimit, buyLimit, blockFamily, useHome, homeSlot,
 		useBackup, backupSlot, layerFailsafe, layerFall, support, webhook, debug, commandDelay);
@@ -166,6 +170,41 @@ public final class Config {
 
 	public Config(Path file) {
 		this.file = file;
+	}
+
+	/** False for an option that does nothing at the moment, because the one it belongs to is off. */
+	public boolean isShown(Setting setting) {
+		boolean anySupplies = supplies.get() != Supplies.OFF;
+		boolean server = anySupplies && supplies.get() != Supplies.GIVE;
+		boolean auction = server || autoEat.get() != Food.OFF;
+		boolean homes = anySupplies && useHome.get();
+		if (setting == holdAimTime) {
+			return holdAim.get();
+		} else if (setting == blockCount || setting == breakMinutes) {
+			return breaks.get();
+		} else if (setting == ghostCount) {
+			return ghostStop.get();
+		} else if (setting == useOrders || setting == blockFamily) {
+			return server;
+		} else if (setting == orderWait) {
+			return server && useOrders.get();
+		} else if (setting == priceLimit || setting == buyLimit) {
+			return auction;
+		} else if (setting == useHome) {
+			return anySupplies;
+		} else if (setting == useBackup || setting == layerFailsafe) {
+			return homes;
+		} else if (setting == homeSlot) {
+			// Give commands goes back with /tp and has no numbered homes.
+			return homes && server;
+		} else if (setting == backupSlot) {
+			return homes && server && useBackup.get();
+		} else if (setting == layerFall) {
+			return homes && layerFailsafe.get();
+		} else if (setting == commandDelay) {
+			return anySupplies || auction;
+		}
+		return true;
 	}
 
 	/** A broken value keeps its default. A file that is not JSON is set aside, so a save cannot destroy it. */

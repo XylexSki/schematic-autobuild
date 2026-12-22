@@ -7,6 +7,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import net.minecraft.ChatFormatting;
 
 /** Sends the mod's own chat messages to the player's Discord webhook. */
 final class Webhook {
@@ -21,7 +22,7 @@ final class Webhook {
 		JsonObject mentions = new JsonObject();
 		mentions.add("parse", new JsonArray());
 		JsonObject body = new JsonObject();
-		body.addProperty("content", "[AutoBuild] " + message.replaceAll("( at)? -?\\d+, -?\\d+, -?\\d+", ""));
+		body.addProperty("content", "[AutoBuild] " + ChatFormatting.stripFormatting(message).replaceAll("( at)? -?\\d+, -?\\d+, -?\\d+", ""));
 		body.add("allowed_mentions", mentions);
 		return body.toString();
 	}

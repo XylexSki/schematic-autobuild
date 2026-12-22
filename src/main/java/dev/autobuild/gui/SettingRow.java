@@ -37,6 +37,8 @@ abstract class SettingRow extends ContainerObjectSelectionList.Entry<SettingRow>
 	private static final int RED = 0xFFFF6B6B;
 	private static final int TRACK = 0xFF343734;
 	private static final int KNOB = 3;
+	/** Any size will do until it is drawn, but without one the box scrolls its text out of sight. */
+	private static final int BOX = 100;
 
 	private final List<AbstractWidget> widgets;
 
@@ -48,6 +50,7 @@ abstract class SettingRow extends ContainerObjectSelectionList.Entry<SettingRow>
 		return switch (setting) {
 			case Setting.Address address -> new AddressRow(address);
 			case Setting.Material material -> new MaterialRow(material);
+			case Setting.Num num -> new NumRow(num);
 			default -> new ControlRow(setting);
 		};
 	}
@@ -76,7 +79,7 @@ abstract class SettingRow extends ContainerObjectSelectionList.Entry<SettingRow>
 	}
 
 	private static EditBox box(Setting setting, String hint) {
-		EditBox box = new EditBox(Minecraft.getInstance().font, 0, 0, 0, 15, Component.literal(setting.label));
+		EditBox box = new EditBox(Minecraft.getInstance().font, 0, 0, BOX, 15, Component.literal(setting.label));
 		box.setMaxLength(400);
 		box.setHint(Component.literal(hint).withStyle(ChatFormatting.GRAY));
 		box.setTooltip(help(setting));
@@ -103,6 +106,80 @@ abstract class SettingRow extends ContainerObjectSelectionList.Entry<SettingRow>
 		public void renderContent(GuiGraphics g, int mouseX, int mouseY, boolean hovered, float delta) {
 			control.setRectangle(getContentWidth(), getContentHeight(), getContentX(), getContentY());
 			control.render(g, mouseX, mouseY, delta);
+		}
+	}
+
+	/** A slider, and a box for each value to type it exactly. */
+	private static final class NumRow extends SettingRow {
+		private final Setting.Num num;
+		private final Control slider;
+		/** The low end and the high end, or only one value. */
+		private final List<EditBox> boxes;
+
+		NumRow(Setting.Num num) {
+			this(num, new Control(num), num.range ? List.of(box(num, true), box(num, false)) : List.of(box(num, true)));
+		}
+
+		private NumRow(Setting.Num num, Control slider, List<EditBox> boxes) {
+			// The slider covers the whole row, so the boxes get the clicks first.
+			super(Stream.concat(boxes.stream(), Stream.of(slider)).toList());
+			this.num = num;
+			this.slider = slider;
+			this.boxes = boxes;
+		}
+
+		private static EditBox box(Setting.Num num, boolean low) {
+			String name = num.label + (num.range ? low ? " low" : " high" : " value");
+			double[] before = new double[2];
+			EditBox box = new EditBox(Minecraft.getInstance().font, 0, 0, BOX, 12, Component.literal(name)) {
+				@Override
+				public void setFocused(boolean focused) {
+					super.setFocused(focused);
+					if (focused) {
+						before[0] = num.lo();
+						before[1] = num.hi();
+						// So typing replaces the old value.
+						moveCursorToEnd(false);
+						setHighlightPos(0);
+					}
+				}
+			};
+			box.setMaxLength(10);
+			box.setTooltip(Tooltip.create(Component.literal("Type a number from " + Setting.Num.show(num.min) + " to " + Setting.Num.show(num.max))));
+			box.setResponder(text -> {
+				if (box.isFocused()) {
+					// Otherwise a wrong "5000" would leave the "500" that was typed on the way.
+					num.set(before[0], before[1]);
+				}
+				box.setTextColor(num.type(text, low) ? WHITE : RED);
+			});
+			return box;
+		}
+
+		@Override
+		public void renderContent(GuiGraphics g, int mouseX, int mouseY, boolean hovered, float delta) {
+			slider.setRectangle(getContentWidth(), getContentHeight(), getContentX(), getContentY());
+			slider.render(g, mouseX, mouseY, delta);
+			Font font = Minecraft.getInstance().font;
+			int size = 10 + Math.max(font.width(num.step < 1 ? "0.00" : Setting.Num.show(num.min)), font.width(Setting.Num.show(num.max)));
+			for (int i = 0; i < boxes.size(); i++) {
+				EditBox box = boxes.get(i);
+				String value = Setting.Num.show(i == 0 ? num.lo() : num.hi());
+				if (!box.isFocused() && !box.getValue().equals(value)) {
+					box.setValue(value);
+				}
+				box.setRectangle(size, 12, getContentX() + getContentWidth() - 2 - (boxes.size() - i) * (size + 2), getContentY() + 1);
+				box.render(g, mouseX, mouseY, delta);
+			}
+		}
+
+		@Override
+		public boolean keyPressed(KeyEvent event) {
+			if (event.isConfirmation() && getFocused() instanceof EditBox) {
+				setFocused(null);
+				return true;
+			}
+			return super.keyPressed(event);
 		}
 	}
 
@@ -264,7 +341,6 @@ abstract class SettingRow extends ContainerObjectSelectionList.Entry<SettingRow>
 				}
 				case Setting.Choice<?> choice -> g.drawString(font, choice.text(), right - font.width(choice.text()), textY, GREY, false);
 				case Setting.Num num -> {
-					g.drawString(font, num.text(), right - font.width(num.text()), textY, GREY, false);
 					int y = getY() + 19;
 					int low = x(num, num.range ? num.lo() : num.min);
 					int high = x(num, num.hi());
@@ -325,7 +401,7 @@ abstract class SettingRow extends ContainerObjectSelectionList.Entry<SettingRow>
 		}
 
 		private double valueAt(Setting.Num num, double mouseX) {
-			return num.min + Mth.clamp((mouseX - left()) / track(), 0, 1) * (num.max - num.min);
+			return num.min + Math.round(Mth.clamp((mouseX - left()) / track(), 0, 1) * (num.max - num.min) / num.step) * num.step;
 		}
 
 		private void drag(Setting.Num num, double value) {

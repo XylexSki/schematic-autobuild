@@ -3,7 +3,9 @@ package dev.autobuild;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Random;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.util.StringUtil;
 
 /** Sends commands, each after the time it takes to type it. */
 final class Typing {
@@ -22,7 +24,12 @@ final class Typing {
 		if (commands.isEmpty()) {
 			pause();
 		}
-		commands.add(command);
+		commands.add(clean(command));
+	}
+
+	/** Like the chat box does: a server disconnects players who send color codes or control characters. */
+	static String clean(String command) {
+		return StringUtil.filterText(ChatFormatting.stripFormatting(command));
 	}
 
 	private void pause() {

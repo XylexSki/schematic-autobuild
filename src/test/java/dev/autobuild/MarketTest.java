@@ -73,7 +73,7 @@ class MarketTest {
 
 	@Test
 	void webhookHidesCoordinatesAndPingsNobody() {
-		String body = Webhook.body("Paused: Stone at 12, -60, 8 needs \"help\" @everyone");
+		String body = Webhook.body("Paused: \u00a76Stone at 12, -60, 8 needs \"help\" @everyone");
 		assertFalse(body.contains("-60"), body);
 		assertTrue(body.contains("Stone needs \\\"help\\\"") && body.contains("\"allowed_mentions\":{\"parse\":[]}"), body);
 	}

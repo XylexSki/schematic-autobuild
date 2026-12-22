@@ -14,7 +14,7 @@ You need Java 21 and these mods for 1.21.11 in your `mods` folder:
 | Fabric API | 0.141.7+1.21.11 | Keys, HUD, tick events |
 | Litematica | 0.26.17 | Loads schematics and shows them in the world |
 | MaLiLib | 0.27.21 | Litematica needs it |
-| `autobuild-1.1.0.jar` | | This mod |
+| `autobuild-1.2.0.jar` | | This mod |
 
 The server needs nothing.
 
@@ -41,7 +41,7 @@ All of this is **off** until you turn it on in the menu (`B`), because it spends
 
 | Option | What happens |
 |---|---|
-| Auto eat: Steak or Golden carrots | Eats at 7 of 10 food bars or less. When you have none, it types `/ah steak stack` or `/ah golden carrot stack` and clicks the first listing with a fair price |
+| Auto eat: Steak or Golden carrots | Eats at 7 of 10 food bars or less. When you have none, it types `/ah steak stack` or `/ah golden carrot stack` and clicks the first listing with a fair price, also when Supplies is set to Give commands |
 | Supplies: DonutSMP or Hugo SMP | Missing blocks: first `/order` > Your Orders > Edit Order > Collect Items (Use orders), then `/ah <block>` |
 | Supplies: Give commands | Missing blocks with `/give`. Food still comes from `/ah` |
 | Price limit, Buy limit | A listing is skipped when it costs more per item than the cheapest one on the page times the price limit, or more than the buy limit in total |
@@ -51,6 +51,8 @@ All of this is **off** until you turn it on in the menu (`B`), because it spends
 | Support | A block that floats gets a row of this block to the nearest solid block. You remove the supports yourself |
 | Webhook | Sends the mod's chat messages to your Discord webhook, without coordinates. The address is saved as plain text in `config/autobuild.json`, so do not share that file |
 | Debug | Writes commands, menus and prices to the game log |
+
+**Names:** `/ah` always gets the game's own English item names. Resource packs with colored or changed names and other languages make no difference.
 
 **Prices** are read from the listing's lore: one line that is only a price, like `$ 31.2K` (K, M, B and T work). A listing without exactly one such line is never bought. The price is for the whole stack. If a confirm page shows a higher price, it stops. If a bought item does not arrive in 10 seconds, it does not buy that item again until you pause and resume.
 
@@ -112,6 +114,10 @@ Turns speed up, slow down and bend a little. Click spots, walking lines and paus
 ## Settings
 
 `config/autobuild.json`, or the menu. Hover an option for help. Values outside the limits are corrected and broken values go back to the default.
+
+- **Type a value:** click the number, type, press Enter. Red means it is not a number inside the limits, and then nothing changes. Hover the number to see the limits. The slider moves in bigger steps.
+- **Hidden options:** an option that belongs to a switch only shows while that switch is on.
+- **Hold aim:** after a block with a direction, the camera stays for this long before it turns to a normal block or walks on. The game works in steps of 50 ms, so 135 ms becomes 150 ms. Off is the same as 0.
 
 ## Build
 

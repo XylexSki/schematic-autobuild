@@ -6,8 +6,10 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import dev.autobuild.Setting.Address;
 import dev.autobuild.Setting.Bool;
 import dev.autobuild.Setting.Choice;
+import dev.autobuild.Setting.Material;
 import dev.autobuild.Setting.Num;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -16,6 +18,8 @@ import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
 
 /** All options, kept in config/autobuild.json. */
 public final class Config {
@@ -25,6 +29,38 @@ public final class Config {
 		private final String text;
 
 		Mode(String text) {
+			this.text = text;
+		}
+
+		@Override
+		public String toString() {
+			return text;
+		}
+	}
+
+	public enum Food {
+		OFF("Off", null), STEAK("Steak", Items.COOKED_BEEF), GOLDEN_CARROT("Golden carrots", Items.GOLDEN_CARROT);
+
+		public final Item item;
+		private final String text;
+
+		Food(String text, Item item) {
+			this.text = text;
+			this.item = item;
+		}
+
+		@Override
+		public String toString() {
+			return text;
+		}
+	}
+
+	public enum Supplies {
+		OFF("Off"), GIVE("Give commands"), DONUT("DonutSMP"), HUGO("Hugo SMP");
+
+		private final String text;
+
+		Supplies(String text) {
 			this.text = text;
 		}
 
@@ -82,10 +118,47 @@ public final class Config {
 		"How early to crouch when walking towards an edge.");
 	public final Bool offhandTotem = new Bool("offhandTotem", "Offhand totem", false,
 		"Keep a totem of undying in your off hand when you have one.");
+	public final Choice<Food> autoEat = new Choice<>("autoEat", "Auto eat", Food.OFF,
+		"Eat this when hungry. When you have none, it buys a stack with /ah and pays with your in-game money.");
+	public final Choice<Supplies> supplies = new Choice<>("supplies", "Supplies", Supplies.OFF,
+		"Get missing blocks. Give commands uses /give. DonutSMP and Hugo SMP buy with /ah and pay with your in-game money."
+			+ " Use orders collects completed supplies before /ah.");
+	public final Bool useOrders = new Bool("useOrders", "Use orders", true,
+		"Use /order: remember Your Orders and collect existing supplies before /ah. Never takes more than is missing plus one stack."
+			+ " Exhausted orders are skipped until the next build.");
+	public final Num orderWait = Num.one("orderWaitSeconds", "Order wait (s)", 10, 3, 60, 1,
+		"How long to wait for the Orders pages. It tries /order once more after this time, then uses /ah."
+			+ " Also the longest wait for the Orders page that comes back after closing the list.");
+	public final Num priceLimit = Num.one("priceLimit", "Price limit", 2, 1, 10, 0.1,
+		"Price increase max: compares with the cheapest matching item on /ah. If one costs 1k, 2 allows up to 128k for a stack of 64.");
+	public final Num buyLimit = Num.one("buyLimit", "Buy limit", 1_000_000, 1_000, 10_000_000, 1_000,
+		"Max buy: only buy listings below this price tag.");
+	public final Bool blockFamily = new Bool("blockFamily", "Block family", false,
+		"When a block is above the buy limit, search its family instead: gray concrete can use /ah concrete for a cheaper color."
+			+ " The build then gets blocks of another color.");
+	public final Bool useHome = new Bool("useHome", "Use home", false,
+		"Save safe layer checkpoints and return to them. DonutSMP and Hugo SMP use /delhome, /sethome and /home: this REPLACES your home in the slot below."
+			+ " Give commands remembers coordinates and returns with /tp. Needs Supplies.");
+	public final Num homeSlot = Num.one("homeSlot", "Home slot", 1, 1, 10, 1, "The home that Use home replaces.");
+	public final Bool useBackup = new Bool("useBackupHome", "Use backup home", false,
+		"Keep a second checkpoint on a wide, dry platform of each layer. This REPLACES the home with the number below. Used when the main home fails,"
+			+ " when returning does not help, or when you suffocate.");
+	public final Num backupSlot = Num.one("backupHomeNumber", "Backup home number", 2, 1, 10, 1, "The home that Use backup home replaces. Must not be the home slot.");
+	public final Bool layerFailsafe = new Bool("layerFailsafe", "Layer failsafe", true,
+		"Return home when your feet drop below the working layer by the offset below, also in water. Needs Use home.");
+	public final Num layerFall = Num.one("layerFallY", "Layer fall Y", -2, -10, -2, 1, "How far below the working layer counts as fallen.");
+	public final Material support = new Material("support", "Support",
+		"Place this block where a schematic block has nothing to click on. Supports stay: you remove them yourself.");
+	public final Address webhook = new Address("webhook", "Webhook",
+		"Discord webhook that gets the chat messages of AutoBuild, without coordinates. Keep it secret. It is saved as plain text in autobuild.json.");
+	public final Bool debug = new Bool("debug", "Debug", false, "Write commands, menus and prices to the game log.");
+	public final Num commandDelay = Num.range("commandDelaySeconds", "Command delay (s)", 1, 2, 0.5, 5, 0.1,
+		"Time to type a whole command.");
 
 	public final List<Setting> all = List.of(mode, startLayer, teamwork, alwaysShift, holdAim, facingSpeed, placeDelay, breaks, blockCount,
 		breakMinutes, ghostStop, ghostCount, aimSpeed, varyAim, smoothCamera, planTime, inputStop, openWait, inventorySpeed, clickSwaps,
-		hotbarDelay, eagleLead, offhandTotem);
+		hotbarDelay, eagleLead, offhandTotem, autoEat, supplies, useOrders, orderWait, priceLimit, buyLimit, blockFamily, useHome, homeSlot,
+		useBackup, backupSlot, layerFailsafe, layerFall, support, webhook, debug, commandDelay);
 	/** Servers where the player confirmed that automatic building is allowed. */
 	public final Set<String> allowedServers = new TreeSet<>();
 

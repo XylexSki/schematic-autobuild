@@ -25,15 +25,29 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerCon
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerConnection;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.AbstractScrollArea;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.events.ContainerEventHandler;
 import net.minecraft.client.gui.screens.ConfirmScreen;
+import net.minecraft.client.gui.screens.inventory.ContainerScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.input.MouseButtonInfo;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
@@ -47,6 +61,10 @@ public final class BuildTest implements FabricClientGameTest {
 	private ClientGameTestContext context;
 	private TestServerContext server;
 	private int nextX;
+	private float lastYaw;
+	private float lastPitch;
+	private int turns;
+	private volatile String badCamera;
 
 	@Override
 	public void runTest(ClientGameTestContext context) {
@@ -59,12 +77,15 @@ public final class BuildTest implements FabricClientGameTest {
 			player.containerMenu.sendAllDataToRemote();
 			return InteractionResult.FAIL;
 		});
+		FakeMarket.register();
+		ClientTickEvents.END_CLIENT_TICK.register(this::watchCamera);
 		// Slow drawing would starve the server, which then never finishes loading the world.
 		context.getInput().resizeWindow(320, 240);
 		context.runOnClient(mc -> mc.options.menuBackgroundBlurriness().set(0));
 		String only = System.getProperty("autobuild.only", System.getenv().getOrDefault("ONLY", ""));
 		Map<String, Runnable> tests = new LinkedHashMap<>();
 		tests.put("directions", this::directions);
+		tests.put("edge", this::narrowWall);
 		tests.put("multi", this::blocksWithSeveralItems);
 		tests.put("house", this::house);
 		tests.put("turned", this::turnedPlacements);
@@ -75,6 +96,15 @@ public final class BuildTest implements FabricClientGameTest {
 		tests.put("wrong", this::neverBreaks);
 		tests.put("printer", this::printerDoesNotWalk);
 		tests.put("creative", this::creative);
+		tests.put("menu", this::menuRows);
+		tests.put("food", this::eatsAndBuysFood);
+		tests.put("market", this::ordersThenAuction);
+		tests.put("careful", this::careful);
+		tests.put("leftover", this::closesMenusBeforeBuilding);
+		tests.put("family", this::cheaperColor);
+		tests.put("give", this::giveCommands);
+		tests.put("homes", this::homes);
+		tests.put("support", this::supports);
 		if (!only.equals("server")) {
 			try (TestSingleplayerContext world = context.worldBuilder().create()) {
 				server = world.getServer();
@@ -86,10 +116,12 @@ public final class BuildTest implements FabricClientGameTest {
 						fresh();
 						draw(false);
 						test.run();
+						check(badCamera == null, "camera: " + badCamera);
 						draw(true);
 						System.out.println("PASSED " + name + " in " + (System.currentTimeMillis() - start) / 1000.0 + " s");
 					}
 				});
+				System.out.println("CHECKED camera in " + turns + " ticks with a turn");
 				if (only.isEmpty() || only.contains("leave")) {
 					fresh();
 					command("give @a stone 1");
@@ -406,6 +438,263 @@ public final class BuildTest implements FabricClientGameTest {
 		compare(placement);
 	}
 
+	/** Pistons that only a few spots on a one block wide wall can turn the right way. Walking varies, so it runs several times. */
+	private void narrowWall() {
+		for (int run = 0; run < 4; run++) {
+			fresh();
+			Map<BlockPos, String> blocks = new LinkedHashMap<>();
+			for (int x = 0; x < 6; x++) {
+				for (int y = 0; y <= Math.min(3, x); y++) {
+					blocks.put(at(x, y, 4), "stone");
+				}
+			}
+			blocks.put(at(3, 2, 5), "stone");
+			blocks.put(at(5, 2, 3), "stone");
+			blocks.put(at(3, 2, 3), "stone");
+			blocks.put(at(3, 3, 5), "piston[facing=north]");
+			blocks.put(at(5, 3, 3), "dispenser[facing=north]");
+			buildAll("edge " + run, blocks);
+		}
+	}
+
+	private void menuRows() {
+		context.getInput().resizeWindow(1280, 720);
+		draw(true);
+		context.getInput().pressKey(GLFW.GLFW_KEY_B);
+		context.waitTicks(3);
+		scroll(0.62);
+		context.takeScreenshot("menu-supplies");
+		scroll(1);
+		click("Support");
+		context.getInput().typeChars("packed");
+		context.waitTicks(3);
+		click("Packed Ice");
+		check(context.computeOnClient(mc -> AutoBuild.config().support.get() == Blocks.PACKED_ICE), "support is " + AutoBuild.config().support.text());
+		click("Webhook");
+		context.getInput().typeChars("http://example.org");
+		context.waitTicks(3);
+		context.takeScreenshot("menu-bad-webhook");
+		check(AutoBuild.config().webhook.get().isEmpty(), "took a bad address");
+		context.runOnClient(mc -> ((EditBox) widget("Webhook")).setValue("https://example.org/hook"));
+		click("Debug");
+		context.waitTicks(3);
+		context.takeScreenshot("menu-support");
+		check(AutoBuild.config().webhook.get().equals("https://example.org/hook") && AutoBuild.config().debug.get(), "webhook or debug not set");
+		context.getInput().pressKey(GLFW.GLFW_KEY_ESCAPE);
+		context.waitTicks(2);
+		Config saved = new Config(net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().resolve("autobuild.json"));
+		saved.load();
+		check(saved.support.get() == Blocks.PACKED_ICE && saved.debug.get(), "the menu did not save");
+		context.getInput().resizeWindow(320, 240);
+	}
+
+	private void scroll(double part) {
+		context.runOnClient(mc -> {
+			AbstractScrollArea rows = (AbstractScrollArea) mc.screen.children().getFirst();
+			rows.setScrollAmount(rows.maxScrollAmount() * part);
+		});
+		context.waitTicks(3);
+	}
+
+	/** The option or button with this name in the settings list. */
+	private static AbstractWidget widget(String name) {
+		ContainerEventHandler rows = (ContainerEventHandler) Minecraft.getInstance().screen.children().getFirst();
+		return rows.children().stream().flatMap(row -> ((ContainerEventHandler) row).children().stream()).map(AbstractWidget.class::cast)
+			.filter(widget -> widget.visible && widget.getMessage().getString().equals(name)).findFirst().orElseThrow(() -> new AssertionError("no " + name));
+	}
+
+	private void click(String name) {
+		context.runOnClient(mc -> {
+			AbstractWidget widget = widget(name);
+			MouseButtonEvent event = new MouseButtonEvent(widget.getX() + widget.getWidth() / 2.0, widget.getY() + widget.getHeight() / 2.0, new MouseButtonInfo(0, 0));
+			check(mc.screen.mouseClicked(event, false), "nothing to click at " + name);
+			mc.screen.mouseReleased(event);
+		});
+		context.waitTicks(2);
+	}
+
+	private void eatsAndBuysFood() {
+		Map<BlockPos, String> blocks = Map.of(at(0, 0, 0), "stone", at(3, 0, 0), "stone", at(3, 0, 3), "stone");
+		for (Config.Food food : List.of(Config.Food.STEAK, Config.Food.GOLDEN_CARROT)) {
+			fresh();
+			String search = food == Config.Food.STEAK ? "steak stack" : "golden carrot stack";
+			FakeMarket.LISTINGS.put(search, List.of(FakeMarket.stack(food.item, 64, "$ 31.2K"), FakeMarket.stack(food.item, 64, "$ 30K")));
+			SchematicPlacement placement = place(search, blocks, at(nextX, GROUND, 0));
+			give(blocks);
+			context.runOnClient(mc -> AutoBuild.config().autoEat.set(food));
+			hunger(10);
+			start(placement, at(nextX + 1, GROUND, 1));
+			finish(search);
+			compare(placement);
+			check(FakeMarket.LOG.equals(List.of("/ah " + search, "listing 0", "confirm")), "bought like this: " + FakeMarket.LOG);
+			int left = context.computeOnClient(mc -> mc.player.getInventory().countItem(food.item));
+			int full = server.computeOnServer(s -> s.getPlayerList().getPlayers().getFirst().getFoodData().getFoodLevel());
+			check(left == 63 && full >= 16, search + ": " + left + " left, food level " + full);
+			check(!context.computeOnClient(mc -> mc.options.keyUse.isDown()), "the use key stays pressed");
+		}
+	}
+
+	private void ordersThenAuction() {
+		Map<BlockPos, String> blocks = new LinkedHashMap<>();
+		for (int i = 0; i < 12; i++) {
+			blocks.put(at(i % 4, 0, i / 4 * 2), i < 8 ? "glass" : "oak_planks");
+		}
+		// Glass is not in the list, so it has to close the list and the page behind it before /ah.
+		FakeMarket.ORDERED.add(new ItemStack(Items.OAK_PLANKS, 32));
+		FakeMarket.LISTINGS.put("glass", List.of(FakeMarket.stack(Items.GLASS, 16, "$ 900K"), FakeMarket.stack(Items.GLASS, 16, "$ 22 each"),
+			FakeMarket.stack(Items.GLASS, 16, "$ 1.1K"), FakeMarket.stack(Items.GLASS, 16, "$ 1K")));
+		SchematicPlacement placement = place("market", blocks, at(nextX, GROUND, 0));
+		context.runOnClient(mc -> {
+			AutoBuild.config().supplies.set(Config.Supplies.DONUT);
+			AutoBuild.config().debug.set(true);
+		});
+		start(placement, at(nextX + 1, GROUND, 1));
+		finish("market");
+		compare(placement);
+		check(FakeMarket.LOG.equals(List.of("/order", "closed Orders -> Your Orders", "closed Orders (Page 1)", "/ah glass", "listing 2", "confirm",
+			"/order", "collect", "closed Orders -> Collect Items")), "it went like this: " + FakeMarket.LOG);
+	}
+
+	private void careful() {
+		FakeMarket.LISTINGS.put("glass", List.of(FakeMarket.stack(Items.GLASS, 16, "$ 1.1K")));
+		SchematicPlacement placement = place("careful", Map.of(at(0, 0, 0), "glass", at(3, 0, 3), "glass"), at(nextX, GROUND, 0));
+		context.runOnClient(mc -> {
+			AutoBuild.config().supplies.set(Config.Supplies.DONUT);
+			AutoBuild.config().useOrders.set(false);
+		});
+		FakeMarket.confirmPrice = "$ 1.2K";
+		start(placement, at(nextX + 1, GROUND, 1));
+		waitFor(() -> status().contains("the price went up"), "price went up");
+		check(!FakeMarket.LOG.contains("confirm") && title().isEmpty(), "went on: " + FakeMarket.LOG);
+		FakeMarket.confirmPrice = null;
+		FakeMarket.delivers = false;
+		Runnable again = () -> context.runOnClient(mc -> {
+			AutoBuild.builder().toggle();
+			AutoBuild.builder().toggle();
+		});
+		again.run();
+		waitFor(() -> status().contains("the item did not arrive"), "item does not arrive");
+		context.waitTicks(700);
+		check(FakeMarket.LOG.stream().filter("confirm"::equals).count() == 1, "paid again: " + FakeMarket.LOG);
+		FakeMarket.delivers = true;
+		for (int slot = 0; slot < 36; slot++) {
+			command("item replace entity @a container." + slot + " with dirt 64");
+		}
+		context.waitTicks(5);
+		again.run();
+		waitFor(() -> status().contains("Your inventory is full"), "full inventory");
+		command("clear @a");
+		context.waitTicks(5);
+		again.run();
+		finish("careful");
+		compare(placement);
+	}
+
+	/** The server opens the Orders page again after its list was closed, and only then may the build go on. */
+	private void closesMenusBeforeBuilding() {
+		Map<BlockPos, String> blocks = Map.of(at(0, 0, 0), "stone", at(3, 0, 3), "stone");
+		SchematicPlacement placement = place("leftover", blocks, at(nextX, GROUND, 0));
+		command("give @a stone 1");
+		start(placement, at(nextX + 1, GROUND, 1));
+		waitFor(() -> status().contains("Missing 1 Stone"), "leftover is half done");
+		context.runOnClient(mc -> AutoBuild.builder().toggle());
+		context.runOnClient(mc -> mc.player.connection.sendCommand("order"));
+		waitFor(() -> title().equals("Orders (Page 1)"), "orders open");
+		context.runOnClient(mc -> mc.gameMode.handleInventoryMouseClick(mc.player.containerMenu.containerId, 51, 0, ClickType.PICKUP, mc.player));
+		waitFor(() -> title().equals("Orders -> Your Orders"), "list opens");
+		command("give @a stone 1");
+		context.runOnClient(mc -> AutoBuild.builder().toggle());
+		finish("leftover");
+		compare(placement);
+		context.waitTicks(20);
+		check(title().isEmpty(), "still open: " + title());
+		check(FakeMarket.LOG.equals(List.of("/order", "closed Orders -> Your Orders", "closed Orders (Page 1)")), "closed like this: " + FakeMarket.LOG);
+	}
+
+	private void cheaperColor() {
+		Map<BlockPos, String> blocks = Map.of(at(0, 0, 0), "gray_concrete", at(3, 0, 3), "gray_concrete");
+		FakeMarket.LISTINGS.put("gray concrete", List.of(FakeMarket.stack(Items.GRAY_CONCRETE, 64, "$ 5M")));
+		FakeMarket.LISTINGS.put("concrete", List.of(FakeMarket.stack(Items.GRAY_CONCRETE, 64, "$ 5M"), FakeMarket.stack(Items.STONE, 64, "$ 1"),
+			FakeMarket.stack(Items.LIME_CONCRETE, 64, "$ 20K")));
+		SchematicPlacement placement = place("family", blocks, at(nextX, GROUND, 0));
+		context.runOnClient(mc -> {
+			AutoBuild.config().supplies.set(Config.Supplies.HUGO);
+			AutoBuild.config().useOrders.set(false);
+		});
+		start(placement, at(nextX + 1, GROUND, 1));
+		waitFor(() -> status().contains("every listing is above your buy limit"), "too expensive");
+		check(FakeMarket.LOG.equals(List.of("/ah gray concrete", "closed Auction (Page 1)")), "went like this: " + FakeMarket.LOG);
+		context.runOnClient(mc -> {
+			AutoBuild.config().blockFamily.set(true);
+			AutoBuild.builder().toggle();
+			AutoBuild.builder().toggle();
+		});
+		finish("family");
+		check(onServer(at(nextX, GROUND, 0)).is(state("lime_concrete").getBlock()) && onServer(at(nextX + 3, GROUND, 3)).is(state("lime_concrete").getBlock()), "not lime concrete");
+	}
+
+	private void giveCommands() {
+		Map<BlockPos, String> blocks = Map.of(at(0, 0, 0), "bricks", at(3, 0, 3), "bricks");
+		SchematicPlacement placement = place("give", blocks, at(nextX, GROUND, 0));
+		server.runOnServer(s -> s.getPlayerList().op(s.getPlayerList().getPlayers().getFirst().nameAndId()));
+		context.runOnClient(mc -> AutoBuild.config().supplies.set(Config.Supplies.GIVE));
+		start(placement, at(nextX + 1, GROUND, 1));
+		finish("give");
+		compare(placement);
+		check(FakeMarket.LOG.isEmpty(), "used " + FakeMarket.LOG);
+	}
+
+	private void homes() {
+		// On a platform, so there is somewhere to fall down from.
+		command("fill " + (nextX - 4) + " " + (GROUND + 5) + " -4 " + (nextX + 8) + " " + (GROUND + 5) + " 8 smooth_stone");
+		Map<BlockPos, String> blocks = new LinkedHashMap<>();
+		for (int y = 0; y < 2; y++) {
+			blocks.put(at(0, y, 0), "stone");
+			blocks.put(at(4, y, 4), y == 1 ? "glass" : "stone");
+		}
+		BlockPos corner = at(nextX, GROUND + 6, 0);
+		SchematicPlacement placement = place("homes", blocks, corner);
+		command("give @a stone 3");
+		context.runOnClient(mc -> {
+			AutoBuild.config().supplies.set(Config.Supplies.DONUT);
+			AutoBuild.config().useHome.set(true);
+			AutoBuild.config().useBackup.set(true);
+			AutoBuild.config().backupSlot.set(3, 3);
+		});
+		start(placement, corner.offset(2, 0, 2));
+		waitFor(() -> status().contains("Missing 1 Glass"), "homes needs glass");
+		check(FakeMarket.LOG.subList(0, 4).equals(List.of("/delhome 1", "/sethome 1", "/delhome 3", "/sethome 3")), "saved like this: " + FakeMarket.LOG);
+		FakeMarket.LOG.clear();
+		teleport(corner.offset(2, -6, 12));
+		waitFor(() -> FakeMarket.LOG.contains("/home 1"), "falls and goes home");
+		waitFor(() -> context.computeOnClient(mc -> mc.player.getY() > corner.getY() - 0.1), "is back up");
+		FakeMarket.LOG.clear();
+		FakeMarket.mainHomeWorks = false;
+		teleport(corner.offset(2, -6, 12));
+		waitFor(() -> FakeMarket.LOG.contains("/home 3"), "uses the backup home");
+		check(FakeMarket.LOG.getFirst().equals("/home 1"), "main home first: " + FakeMarket.LOG);
+		waitFor(() -> context.computeOnClient(mc -> mc.player.getY() > corner.getY() - 0.1), "is back up again");
+		command("give @a glass 1");
+		finish("homes");
+		compare(placement);
+	}
+
+	private void supports() {
+		Map<BlockPos, String> blocks = Map.of(at(0, 0, 0), "stone", at(4, 3, 4), "gold_block");
+		BlockPos corner = at(nextX, GROUND, 0);
+		SchematicPlacement placement = place("support", blocks, corner);
+		give(blocks);
+		command("give @a packed_ice 8");
+		context.runOnClient(mc -> AutoBuild.config().support.set(Blocks.PACKED_ICE));
+		start(placement, corner.offset(1, 0, 1));
+		finish("support");
+		compare(placement);
+		for (int y = 0; y < 3; y++) {
+			check(onServer(corner.offset(4, y, 4)).is(Blocks.PACKED_ICE), "no support at height " + y);
+		}
+		check(status().contains("Supports to remove: 3"), status());
+	}
+
 	private void creative() {
 		command("gamemode creative @a");
 		Map<BlockPos, String> blocks = Map.of(at(0, 0, 0), "stone", at(3, 0, 0), "sticky_piston[facing=up]", at(3, 0, 3), "observer[facing=down]");
@@ -443,6 +732,35 @@ public final class BuildTest implements FabricClientGameTest {
 
 	// ---- helpers ----
 
+	/** In every test: the camera never stops on an axis and never turns faster than the option allows. */
+	private void watchCamera(Minecraft mc) {
+		if (mc.player == null || AutoBuild.builder().state() != State.RUNNING) {
+			return;
+		}
+		float yaw = mc.player.getYRot();
+		float pitch = mc.player.getXRot();
+		if (yaw != lastYaw) {
+			boolean onAxis = Math.abs(yaw - Math.round(yaw / 90) * 90F) < 0.01;
+			if (onAxis || Math.abs(Mth.wrapDegrees(yaw - lastYaw)) > AutoBuild.config().aimSpeed.hi() * AutoBuild.config().facingSpeed.hi() + 1) {
+				badCamera = "yaw went from " + lastYaw + " to " + yaw;
+			}
+			turns++;
+		}
+		if (pitch != lastPitch && Math.abs(pitch) > 89.9) {
+			badCamera = "pitch " + pitch;
+		}
+		lastYaw = yaw;
+		lastPitch = pitch;
+	}
+
+	private void hunger(int level) {
+		server.runOnServer(s -> s.getPlayerList().getPlayers().getFirst().getFoodData().setFoodLevel(level));
+	}
+
+	private String title() {
+		return context.computeOnClient(mc -> mc.screen instanceof ContainerScreen ? mc.screen.getTitle().getString() : "");
+	}
+
 	private static BlockPos at(int x, int y, int z) {
 		return new BlockPos(x, y, z);
 	}
@@ -468,6 +786,8 @@ public final class BuildTest implements FabricClientGameTest {
 	/** Default settings, an empty inventory and an untouched piece of ground. */
 	private void fresh() {
 		nextX += 48;
+		FakeMarket.reset();
+		hunger(20);
 		removePlacements();
 		context.runOnClient(mc -> {
 			AutoBuild.builder().cancel("Next test");
@@ -477,6 +797,7 @@ public final class BuildTest implements FabricClientGameTest {
 			AutoBuild.config().placeDelay.set(1, 1);
 			AutoBuild.config().aimSpeed.set(60, 90);
 			AutoBuild.config().hotbarDelay.set(0, 0);
+			AutoBuild.config().commandDelay.set(0.5, 0.5);
 		});
 		command("clear @a");
 		teleport(at(nextX, GROUND, 0));

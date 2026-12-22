@@ -7,6 +7,14 @@ import net.minecraft.util.Mth;
 /** Turns the player's camera a bit every tick. The rotation is real: the server gets the same one the player sees. */
 public final class Aim {
 	private static final float SAME = 0.05F;
+	/** Nobody looks exactly along an axis or straight up or down. */
+	private static final float OFF_AXIS = 0.3F;
+	private static final float MAX_PITCH = 90 - OFF_AXIS;
+	/** A hand starts slowly and slows down before it stops. */
+	private static final double SPEED_UP = 0.5;
+	private static final double BRAKE = 0.7;
+	private static final double LAST_STEP = 1.5;
+	private static final double MAX_BEND = 14;
 
 	private final Config config;
 	private final Random random;
@@ -19,6 +27,8 @@ public final class Aim {
 	private float goalPitch;
 	private double turn;
 	private double picked;
+	private double speed;
+	private double bend;
 	private float sentYaw;
 	private float sentPitch;
 	private int held;
@@ -31,13 +41,25 @@ public final class Aim {
 	/** First thing in a tick: finishes the turn of the last tick. */
 	public void begin(LocalPlayer player) {
 		if (active) {
-			player.setYRot(toYaw);
-			player.setXRot(toPitch);
+			set(player, toYaw, toPitch);
 			active = false;
+		} else {
+			speed = 0;
 		}
 		held = player.getYRot() == sentYaw && player.getXRot() == sentPitch ? held + 1 : 0;
 		sentYaw = player.getYRot();
 		sentPitch = player.getXRot();
+	}
+
+	private static void set(LocalPlayer player, float yaw, float pitch) {
+		player.setYRot(offAxis(yaw));
+		player.setXRot(Mth.clamp(pitch, -MAX_PITCH, MAX_PITCH));
+	}
+
+	/** Moves a yaw that is almost exactly 0, 90, 180 or 270 degrees a little to the side. */
+	static float offAxis(float yaw) {
+		float axis = Math.round(yaw / 90) * 90F;
+		return Math.abs(yaw - axis) >= OFF_AXIS ? yaw : axis + (yaw < axis ? -OFF_AXIS : OFF_AXIS);
 	}
 
 	/** How many ticks the server has known the current rotation. */
@@ -51,11 +73,14 @@ public final class Aim {
 	}
 
 	public void look(LocalPlayer player, float yaw, float pitch, double speedUp) {
+		yaw = offAxis(yaw);
+		pitch = Mth.clamp(pitch, -MAX_PITCH, MAX_PITCH);
 		if (Math.abs(Mth.wrapDegrees(yaw - goalYaw)) > 1 || Math.abs(pitch - goalPitch) > 1 || turn == 0) {
 			goalYaw = yaw;
 			goalPitch = pitch;
 			turn = left(player);
 			picked = config.aimSpeed.sample(random);
+			bend = Math.toRadians((random.nextDouble() * 2 - 1) * MAX_BEND);
 		}
 		goalYaw = yaw;
 		goalPitch = pitch;
@@ -63,26 +88,41 @@ public final class Aim {
 		fromYaw = player.getYRot();
 		fromPitch = player.getXRot();
 		double left = left(player);
-		double part = left <= SAME ? 0 : step(left, turn, config.aimSpeed.lo(), config.aimSpeed.hi(), picked, config.varyAim.get(), speedUp) / left;
-		toYaw = fromYaw + (float) (Mth.wrapDegrees(goalYaw - fromYaw) * part);
-		toPitch = Mth.clamp(fromPitch + (float) ((goalPitch - fromPitch) * part), -90, 90);
+		if (left <= SAME) {
+			toYaw = fromYaw;
+			toPitch = fromPitch;
+			speed = 0;
+			return;
+		}
+		speed = step(left, turn, speed, config.aimSpeed.lo(), config.aimSpeed.hi(), picked, config.varyAim.get(), speedUp);
+		// The way bends a little at first and is straight at the end, so it always arrives.
+		double angle = speed == left ? 0 : bend * Math.min(1, left / turn);
+		double part = speed / left;
+		double dYaw = Mth.wrapDegrees(goalYaw - fromYaw) * part;
+		double dPitch = (goalPitch - fromPitch) * part;
+		toYaw = offAxis(fromYaw + (float) (dYaw * Math.cos(angle) - dPitch * Math.sin(angle)));
+		toPitch = Mth.clamp(fromPitch + (float) (dYaw * Math.sin(angle) + dPitch * Math.cos(angle)), -MAX_PITCH, MAX_PITCH);
 	}
 
-	static double step(double left, double turn, double slow, double fast, double picked, boolean vary, double speedUp) {
+	/** Degrees to turn in this tick. before is the step of the last tick, or 0 for a camera at rest. */
+	static double step(double left, double turn, double before, double slow, double fast, double picked, boolean vary, double speedUp) {
+		if (left <= LAST_STEP) {
+			return left;
+		}
 		double speed = vary ? slow + (fast - slow) * Math.sin(Math.PI * Math.clamp(1 - left / turn, 0, 1)) : picked;
-		return Math.min(left, speed * speedUp);
+		return Math.min(Math.min(speed * speedUp, before + Math.max(LAST_STEP, speed * speedUp * SPEED_UP)), left * BRAKE);
 	}
 
 	/** Between two ticks, for a smooth picture. */
 	public void frame(LocalPlayer player, float partial) {
 		if (active && config.smoothCamera.get()) {
-			player.setYRot(Mth.lerp(partial, fromYaw, toYaw));
-			player.setXRot(Mth.lerp(partial, fromPitch, toPitch));
+			set(player, Mth.lerp(partial, fromYaw, toYaw), Mth.lerp(partial, fromPitch, toPitch));
 		}
 	}
 
 	public void stop() {
 		active = false;
 		turn = 0;
+		speed = 0;
 	}
 }

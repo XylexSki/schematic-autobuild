@@ -10,6 +10,8 @@ import net.minecraft.SharedConstants;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -99,5 +101,17 @@ class FitTest {
 		assertTrue(Fit.isSecondHalf(state("oak_door[half=upper]")));
 		assertTrue(Fit.isSecondHalf(state("red_bed[part=head]")));
 		assertFalse(Fit.isSecondHalf(state("oak_stairs[half=top]")));
+	}
+
+	@Test
+	void supportIsAFullPlainBlock() {
+		Setting.Material support = new Config(java.nio.file.Path.of("unused")).support;
+		support.set(Blocks.PACKED_ICE);
+		assertEquals(Blocks.PACKED_ICE, support.get());
+		for (Block bad : new Block[] {Blocks.SAND, Blocks.OAK_SLAB, Blocks.CHEST, Blocks.WATER, Blocks.TORCH, Blocks.OAK_FENCE}) {
+			assertFalse(Setting.Material.isValid(bad), bad.toString());
+		}
+		support.reset();
+		assertEquals("None", support.text());
 	}
 }

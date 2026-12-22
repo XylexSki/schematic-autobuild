@@ -11,6 +11,9 @@ import net.minecraft.world.phys.Vec3;
 /** Follows a path with the walking keys. */
 final class Walker {
 	private static final int STUCK_TICKS = 40;
+	/** How far from the middle of a block to walk. Small enough for paths one block wide. */
+	private static final double STRAY = 0.12;
+	private static final double SWAY = 2;
 
 	private final Config config;
 	private final Random random;
@@ -21,6 +24,11 @@ final class Walker {
 	private int slowTicks;
 	private double best;
 	private boolean stuck;
+	private int pause;
+	private int steps;
+	private double pitch;
+	private double strayX;
+	private double strayZ;
 
 	Walker(Config config, Random random, Keys keys, Aim aim) {
 		this.config = config;
@@ -35,6 +43,9 @@ final class Walker {
 			path.removeFirst();
 		}
 		leadTicks = Builder.ticks(config.eagleLead.sample(random));
+		pause = 1 + random.nextInt(4);
+		steps = random.nextInt(100);
+		pitch = 14 + random.nextInt(18);
 		stuck = false;
 		reset();
 	}
@@ -42,6 +53,10 @@ final class Walker {
 	private void reset() {
 		best = Double.MAX_VALUE;
 		slowTicks = 0;
+		// The last spot was checked for a click from its middle.
+		double stray = path.size() > 1 ? STRAY : 0;
+		strayX = (random.nextDouble() * 2 - 1) * stray;
+		strayZ = (random.nextDouble() * 2 - 1) * stray;
 	}
 
 	void stop() {
@@ -63,8 +78,12 @@ final class Walker {
 		if (path.isEmpty()) {
 			return false;
 		}
+		if (pause > 0) {
+			pause--;
+			return true;
+		}
 		PathSearch.Spot next = path.getFirst();
-		Vec3 way = new Vec3(next.pos().getX() + 0.5 - player.getX(), 0, next.pos().getZ() + 0.5 - player.getZ());
+		Vec3 way = new Vec3(next.pos().getX() + 0.5 + strayX - player.getX(), 0, next.pos().getZ() + 0.5 + strayZ - player.getZ());
 		double distance = way.horizontalDistance();
 		if (distance < best - 0.05) {
 			best = distance;
@@ -75,7 +94,9 @@ final class Walker {
 			return false;
 		}
 		float yaw = Clicks.yaw(way);
-		aim.look(player, distance < 0.1 ? player.getYRot() : yaw, 25, 1);
+		steps++;
+		boolean close = distance < 0.1;
+		aim.look(player, close ? player.getYRot() : yaw + (float) (SWAY * Math.sin(steps / 7.0)), (float) (pitch + SWAY * Math.sin(steps / 11.0)), 1);
 		boolean facing = Math.abs(Mth.wrapDegrees(yaw - player.getYRot())) < 35;
 		boolean up = next.floor() - player.getY() > 0.6;
 		boolean last = path.size() == 1;

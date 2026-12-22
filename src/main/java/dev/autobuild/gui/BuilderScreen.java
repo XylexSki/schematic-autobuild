@@ -167,7 +167,7 @@ public final class BuilderScreen extends Screen {
 			super(BuilderScreen.this.minecraft, panel, BuilderScreen.this.height - 2 * GAP - HEADER, GAP + HEADER, 22);
 			setX(GAP);
 			centerListVertically = false;
-			config.all.forEach(setting -> addEntry(new SettingRow(setting), SettingRow.height(setting)));
+			config.all.forEach(setting -> addEntry(SettingRow.of(setting), SettingRow.height(setting)));
 		}
 
 		@Override

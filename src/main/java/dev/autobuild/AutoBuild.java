@@ -60,6 +60,13 @@ public final class AutoBuild implements ClientModInitializer {
 		return builder;
 	}
 
+	/** Only with the Debug option on. */
+	static void debug(String message, Object... values) {
+		if (config != null && config.debug.get()) {
+			LOG.info("[debug] " + message, values);
+		}
+	}
+
 	public static Config config() {
 		return config;
 	}

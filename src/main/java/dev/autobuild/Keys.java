@@ -25,11 +25,17 @@ final class Keys {
 		pressed = true;
 	}
 
+	/** Holds the food up to eat. */
+	void use(boolean use) {
+		set(options.keyUse, use);
+		pressed = true;
+	}
+
 	/** Gives the keys back to the player. */
 	void release() {
 		if (pressed) {
 			pressed = false;
-			for (KeyMapping key : List.of(options.keyUp, options.keyJump, options.keyShift)) {
+			for (KeyMapping key : List.of(options.keyUp, options.keyJump, options.keyShift, options.keyUse)) {
 				set(key, Minecraft.getInstance().screen == null && isHeld(key));
 			}
 		}

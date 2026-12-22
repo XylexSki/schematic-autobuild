@@ -9,7 +9,10 @@ import fi.dy.masa.litematica.schematic.placement.SubRegionPlacement;
 import fi.dy.masa.litematica.util.PositionUtils;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -33,8 +36,8 @@ import net.minecraft.world.level.levelgen.structure.BoundingBox;
 public final class Plan {
 	public static final class Cell {
 		public final BlockPos pos;
-		public final BlockState wanted;
-		public final Item item;
+		public BlockState wanted;
+		public Item item;
 		private Layer layer;
 		/** Null while its chunk is not loaded. */
 		public Status status;
@@ -78,6 +81,9 @@ public final class Plan {
 	private record Part(LitematicaBlockStateContainer blocks, Vec3i size, BlockPos corner, BlockPos origin, SubRegionPlacement region) {
 	}
 
+	/** shortcut: finds ground up to about 12 blocks away, raise it for schematics that float higher. */
+	private static final int SUPPORT_SEARCH = 4000;
+
 	public final SchematicPlacement placement;
 	public final List<Cell> cells = new ArrayList<>();
 	/** Blocks no item can place directly, such as water. */
@@ -85,6 +91,7 @@ public final class Plan {
 	/** Items for the blocks that are still missing. */
 	public final Reference2IntOpenHashMap<Item> needed = new Reference2IntOpenHashMap<>();
 	private final Long2ObjectOpenHashMap<Cell> byPos = new Long2ObjectOpenHashMap<>();
+	private final List<Cell> supports = new ArrayList<>();
 	private final TreeMap<Integer, Layer> layers = new TreeMap<>();
 	private final Level level;
 	private final Object signature;
@@ -211,6 +218,10 @@ public final class Plan {
 			outside++;
 			return;
 		}
+		add(pos, state);
+	}
+
+	private void add(BlockPos pos, BlockState state) {
 		Cell cell = new Cell(pos, state);
 		if (byPos.putIfAbsent(pos.asLong(), cell) == null) {
 			cells.add(cell);
@@ -280,6 +291,73 @@ public final class Plan {
 			cell.open = open;
 			cell.layer.open += open ? 1 : -1;
 		}
+	}
+
+	/** Builds the next blocks that need this item from another block. */
+	public void swap(Item from, Block to, int count) {
+		for (Cell cell : cells) {
+			if (count > 0 && cell.item == from && cell.status == Status.EMPTY) {
+				count -= cell.need;
+				needed.addTo(from, -cell.need);
+				cell.need = 0;
+				cell.wanted = to.withPropertiesOf(cell.wanted);
+				cell.item = to.asItem();
+				refresh(cell);
+			}
+		}
+	}
+
+	/** Adds a row of support blocks from solid ground to the lowest block that has nothing to click on. False when there is none. */
+	public boolean addSupports(BlockState support) {
+		if (supports.stream().anyMatch(cell -> cell.status != Status.DONE)) {
+			// The last row did not work out, so another one would not either.
+			return false;
+		}
+		for (Layer layer : layers.values()) {
+			for (Cell cell : layer.cells) {
+				if (cell.status == Status.EMPTY && Clicks.isAlone(level, cell.pos)) {
+					List<BlockPos> row = rowTo(cell.pos);
+					if (!row.isEmpty()) {
+						row.forEach(pos -> {
+							add(pos, support);
+							refresh(at(pos));
+							supports.add(at(pos));
+						});
+						return true;
+					}
+				}
+			}
+		}
+		return false;
+	}
+
+	/** The shortest way through free space that the schematic does not use, straight down when possible. */
+	private List<BlockPos> rowTo(BlockPos goal) {
+		Map<BlockPos, BlockPos> from = new HashMap<>();
+		Deque<BlockPos> open = new ArrayDeque<>(List.of(goal));
+		from.put(goal, goal);
+		while (!open.isEmpty() && from.size() < SUPPORT_SEARCH) {
+			BlockPos pos = open.removeFirst();
+			if (pos != goal && !Clicks.isAlone(level, pos)) {
+				List<BlockPos> row = new ArrayList<>();
+				for (BlockPos step = pos; step != goal; step = from.get(step)) {
+					row.add(step);
+				}
+				return row;
+			}
+			for (Direction direction : Direction.values()) {
+				BlockPos side = pos.relative(direction);
+				if (at(side) == null && !level.isOutsideBuildHeight(side) && level.hasChunk(side.getX() >> 4, side.getZ() >> 4)
+					&& level.getBlockState(side).canBeReplaced() && from.putIfAbsent(side, pos) == null) {
+					open.add(side);
+				}
+			}
+		}
+		return List.of();
+	}
+
+	public long supports() {
+		return supports.stream().filter(cell -> cell.status == Status.DONE).count();
 	}
 
 	public void unblockAll() {

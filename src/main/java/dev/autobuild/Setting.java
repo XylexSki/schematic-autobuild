@@ -3,7 +3,18 @@ package dev.autobuild;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonPrimitive;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.Random;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.EmptyBlockGetter;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.EntityBlock;
+import net.minecraft.world.level.block.FallingBlock;
 
 /** One option. Values from the config file or the keyboard are checked and kept inside their limits. */
 public abstract sealed class Setting {
@@ -201,6 +212,101 @@ public abstract sealed class Setting {
 			} else {
 				set(json.getAsDouble(), json.getAsDouble());
 			}
+		}
+	}
+
+	/** An https address, or nothing. It can hold a password, so text() never shows it. */
+	public static final class Address extends Setting {
+		private String value = "";
+
+		Address(String key, String label, String help) {
+			super(key, label, help);
+		}
+
+		public String get() {
+			return value;
+		}
+
+		public static boolean isValid(String text) {
+			try {
+				URI uri = new URI(text);
+				return text.isEmpty() || "https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null && uri.getUserInfo() == null;
+			} catch (URISyntaxException e) {
+				return false;
+			}
+		}
+
+		public void set(String text) {
+			if (!isValid(text)) {
+				throw new IllegalArgumentException("Not an https address");
+			}
+			value = text;
+		}
+
+		@Override
+		public void reset() {
+			value = "";
+		}
+
+		@Override
+		public String text() {
+			return value.isEmpty() ? "Click to edit" : "Set. Click to edit";
+		}
+
+		@Override
+		JsonElement save() {
+			return new JsonPrimitive(value);
+		}
+
+		@Override
+		void load(JsonElement json) {
+			set(json.getAsString());
+		}
+	}
+
+	/** A full, plain block, or none. */
+	public static final class Material extends Setting {
+		private Block value = Blocks.AIR;
+
+		Material(String key, String label, String help) {
+			super(key, label, help);
+		}
+
+		/** Air means none. */
+		public Block get() {
+			return value;
+		}
+
+		public static boolean isValid(Block block) {
+			return block == Blocks.AIR || block.asItem() != Items.AIR && !(block instanceof FallingBlock) && !(block instanceof EntityBlock)
+				&& block.defaultBlockState().isCollisionShapeFullBlock(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+		}
+
+		public void set(Block block) {
+			if (!isValid(block)) {
+				throw new IllegalArgumentException("Not a full block");
+			}
+			value = block;
+		}
+
+		@Override
+		public void reset() {
+			value = Blocks.AIR;
+		}
+
+		@Override
+		public String text() {
+			return value == Blocks.AIR ? "None" : value.getName().getString();
+		}
+
+		@Override
+		JsonElement save() {
+			return new JsonPrimitive(BuiltInRegistries.BLOCK.getKey(value).toString());
+		}
+
+		@Override
+		void load(JsonElement json) {
+			set(BuiltInRegistries.BLOCK.getOptional(Identifier.parse(json.getAsString())).orElseThrow());
 		}
 	}
 }

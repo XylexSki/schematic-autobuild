@@ -2,6 +2,7 @@ package dev.autobuild;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
@@ -67,18 +68,46 @@ class SettingTest {
 	}
 
 	@Test
-	void turnsNeverPassTheGoalAndAlwaysEnd() {
+	void turnsStartAndStopSmoothlyAndAlwaysEnd() {
 		for (boolean vary : new boolean[] {true, false}) {
 			double left = 170;
+			double before = 0;
 			int ticks = 0;
 			while (left > 0) {
-				double step = Aim.step(left, 170, 12, 24, 15, vary, 1);
-				assertTrue(step > 0 && step <= Math.max(24, left));
+				double step = Aim.step(left, 170, before, 12, 24, 15, vary, 1);
+				assertTrue(step > 0 && step <= Math.min(24, left));
+				assertTrue(step <= before + 12, "jump from " + before + " to " + step);
+				assertTrue(left <= 1.5 || step <= left * 0.7 + 1e-9, "sudden stop");
 				left -= step;
-				assertTrue(++ticks < 20);
+				before = step;
+				assertTrue(++ticks < 30);
 			}
 			assertEquals(0, left);
 		}
+	}
+
+	@Test
+	void cameraNeverLooksExactlyAlongAnAxis() {
+		for (float yaw : new float[] {-270, -180, -90, 0, 90, 180, 270, 360, 450, 89.99F, 90.01F, -90.2F}) {
+			float axis = Math.round(yaw / 90) * 90F;
+			float moved = Aim.offAxis(yaw);
+			assertTrue(Math.abs(moved - axis) > 0.29, yaw + " became " + moved);
+			assertTrue(Math.abs(moved - yaw) < 0.31, yaw + " became " + moved);
+			assertEquals(moved, Aim.offAxis(moved), 0.001);
+		}
+		assertEquals(45, Aim.offAxis(45));
+	}
+
+	@Test
+	void webhookOnlyTakesHttps() {
+		Setting.Address webhook = new Config(dir).webhook;
+		webhook.set("https://discord.com/api/webhooks/1/secret");
+		assertFalse(webhook.text().contains("secret"));
+		for (String bad : new String[] {"http://discord.com/x", "discord.com", "https://", "https://user:pass@discord.com/x", "https://a b", "file:///etc/passwd"}) {
+			assertThrows(IllegalArgumentException.class, () -> webhook.set(bad), bad);
+		}
+		webhook.set("");
+		assertEquals("", webhook.get());
 	}
 
 	@Test

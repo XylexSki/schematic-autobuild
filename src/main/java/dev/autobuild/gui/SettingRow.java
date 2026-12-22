@@ -1,13 +1,18 @@
 package dev.autobuild.gui;
 
 import dev.autobuild.Setting;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.ContainerObjectSelectionList;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.narration.NarratableEntry;
@@ -15,41 +20,220 @@ import net.minecraft.client.gui.narration.NarratedElementType;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.Style;
+import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Mth;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 
 /** One option in the menu. The mouse and the keyboard (left, right, enter) both work. */
-final class SettingRow extends ContainerObjectSelectionList.Entry<SettingRow> {
+abstract class SettingRow extends ContainerObjectSelectionList.Entry<SettingRow> {
 	private static final int WHITE = 0xFFF4F4F4;
 	private static final int TEXT = 0xFFD8D8D8;
 	private static final int GREY = 0xFF9A9A9A;
+	private static final int RED = 0xFFFF6B6B;
 	private static final int TRACK = 0xFF343734;
 	private static final int KNOB = 3;
 
-	private final Control control;
+	private final List<AbstractWidget> widgets;
 
-	SettingRow(Setting setting) {
-		control = new Control(setting);
+	private SettingRow(List<AbstractWidget> widgets) {
+		this.widgets = widgets;
+	}
+
+	static SettingRow of(Setting setting) {
+		return switch (setting) {
+			case Setting.Address address -> new AddressRow(address);
+			case Setting.Material material -> new MaterialRow(material);
+			default -> new ControlRow(setting);
+		};
 	}
 
 	static int height(Setting setting) {
-		return setting instanceof Setting.Num ? 29 : 22;
-	}
-
-	@Override
-	public void renderContent(GuiGraphics g, int mouseX, int mouseY, boolean hovered, float delta) {
-		control.setRectangle(getContentWidth(), getContentHeight(), getContentX(), getContentY());
-		control.render(g, mouseX, mouseY, delta);
+		return switch (setting) {
+			case Setting.Num num -> 29;
+			case Setting.Address address -> 34;
+			case Setting.Material material -> 46 + MaterialRow.SHOWN * MaterialRow.LINE;
+			default -> 22;
+		};
 	}
 
 	@Override
 	public List<? extends GuiEventListener> children() {
-		return List.of(control);
+		return widgets;
 	}
 
 	@Override
 	public List<? extends NarratableEntry> narratables() {
-		return List.of(control);
+		return widgets;
+	}
+
+	private static Tooltip help(Setting setting) {
+		return Tooltip.create(Component.literal(setting.label + "\n").append(Component.literal(setting.help).withStyle(ChatFormatting.GRAY)));
+	}
+
+	private static EditBox box(Setting setting, String hint) {
+		EditBox box = new EditBox(Minecraft.getInstance().font, 0, 0, 0, 15, Component.literal(setting.label));
+		box.setMaxLength(400);
+		box.setHint(Component.literal(hint).withStyle(ChatFormatting.GRAY));
+		box.setTooltip(help(setting));
+		return box;
+	}
+
+	void label(GuiGraphics g, String text, int y, int color) {
+		g.drawString(Minecraft.getInstance().font, text, getContentX() + 4, getContentY() + y, color, false);
+	}
+
+	private static final class ControlRow extends SettingRow {
+		private final Control control;
+
+		ControlRow(Setting setting) {
+			this(new Control(setting));
+		}
+
+		private ControlRow(Control control) {
+			super(List.of(control));
+			this.control = control;
+		}
+
+		@Override
+		public void renderContent(GuiGraphics g, int mouseX, int mouseY, boolean hovered, float delta) {
+			control.setRectangle(getContentWidth(), getContentHeight(), getContentX(), getContentY());
+			control.render(g, mouseX, mouseY, delta);
+		}
+	}
+
+	private static final class AddressRow extends SettingRow {
+		private final Setting.Address address;
+		private final EditBox box;
+
+		AddressRow(Setting.Address address) {
+			this(address, box(address, address.text()));
+		}
+
+		private AddressRow(Setting.Address address, EditBox box) {
+			super(List.of(box));
+			this.address = address;
+			this.box = box;
+			box.setValue(address.get());
+			// It is a secret, so it only shows while it is edited.
+			box.addFormatter((text, start) -> FormattedCharSequence.forward(box.isFocused() ? text : "*".repeat(Math.min(12, text.length())), Style.EMPTY));
+			box.setResponder(text -> {
+				boolean valid = Setting.Address.isValid(text.strip());
+				box.setTextColor(valid ? WHITE : RED);
+				if (valid) {
+					address.set(text.strip());
+				}
+			});
+		}
+
+		@Override
+		public void renderContent(GuiGraphics g, int mouseX, int mouseY, boolean hovered, float delta) {
+			boolean valid = Setting.Address.isValid(box.getValue().strip());
+			label(g, valid ? address.label : address.label + ": use https://", 3, valid ? TEXT : RED);
+			box.setRectangle(getContentWidth() - 4, 15, getContentX() + 2, getContentY() + 14);
+			box.render(g, mouseX, mouseY, delta);
+		}
+	}
+
+	/** The chosen block, a search box and the first blocks that match. */
+	private static final class MaterialRow extends SettingRow {
+		static final int SHOWN = 6;
+		static final int LINE = 18;
+
+		private final Setting.Material material;
+		private final EditBox search;
+		private final List<Pick> picks;
+
+		MaterialRow(Setting.Material material) {
+			this(material, box(material, "Find block"), IntStream.range(0, SHOWN).mapToObj(i -> new Pick(material)).toList());
+		}
+
+		private MaterialRow(Setting.Material material, EditBox search, List<Pick> picks) {
+			super(Stream.concat(Stream.of(search), picks.stream()).toList());
+			this.material = material;
+			this.search = search;
+			this.picks = picks;
+			List<Block> blocks = Stream.concat(Stream.of(Blocks.AIR), BuiltInRegistries.BLOCK.stream().filter(block -> block != Blocks.AIR && Setting.Material.isValid(block))
+				.sorted(Comparator.comparing(MaterialRow::name))).toList();
+			search.setResponder(text -> show(blocks, text));
+			show(blocks, "");
+		}
+
+		private static String name(Block block) {
+			return block == Blocks.AIR ? "None" : block.getName().getString();
+		}
+
+		private void show(List<Block> blocks, String text) {
+			String wanted = text.strip().toLowerCase(Locale.ROOT);
+			List<Block> found = blocks.stream().filter(block -> name(block).toLowerCase(Locale.ROOT).contains(wanted)).limit(SHOWN).toList();
+			for (int i = 0; i < SHOWN; i++) {
+				picks.get(i).show(i < found.size() ? found.get(i) : null);
+			}
+		}
+
+		@Override
+		public void renderContent(GuiGraphics g, int mouseX, int mouseY, boolean hovered, float delta) {
+			label(g, material.label, 3, TEXT);
+			label(g, material.text(), 14, GREY);
+			search.setRectangle(getContentWidth() - 4, 15, getContentX() + 2, getContentY() + 25);
+			search.render(g, mouseX, mouseY, delta);
+			for (int i = 0; i < SHOWN; i++) {
+				picks.get(i).setRectangle(getContentWidth() - 4, LINE - 1, getContentX() + 2, getContentY() + 43 + i * LINE);
+				picks.get(i).render(g, mouseX, mouseY, delta);
+			}
+		}
+	}
+
+	private static final class Pick extends AbstractWidget {
+		private final Setting.Material material;
+		private Block block;
+
+		Pick(Setting.Material material) {
+			super(0, 0, 0, 0, Component.empty());
+			this.material = material;
+		}
+
+		void show(Block block) {
+			this.block = block;
+			visible = block != null;
+			active = visible;
+			if (visible) {
+				setMessage(Component.literal(MaterialRow.name(block)));
+			}
+		}
+
+		@Override
+		protected void renderWidget(GuiGraphics g, int mouseX, int mouseY, float delta) {
+			g.fill(getX(), getY(), getRight(), getBottom(), 0xFF1A1C1A);
+			if (block == material.get() || isHoveredOrFocused()) {
+				g.renderOutline(getX(), getY(), width, height, isHoveredOrFocused() ? GREY : TRACK);
+			}
+			g.renderItem(new ItemStack(block), getX() + 3, getY());
+			g.drawString(Minecraft.getInstance().font, getMessage(), getX() + 23, getY() + 5, isHoveredOrFocused() ? WHITE : TEXT, false);
+		}
+
+		@Override
+		public void onClick(MouseButtonEvent event, boolean doubled) {
+			material.set(block);
+		}
+
+		@Override
+		public boolean keyPressed(KeyEvent event) {
+			if (event.isSelection()) {
+				material.set(block);
+			}
+			return event.isSelection();
+		}
+
+		@Override
+		protected void updateWidgetNarration(NarrationElementOutput output) {
+			output.add(NarratedElementType.TITLE, Component.literal(material.label + ": ").append(getMessage()));
+			output.add(NarratedElementType.USAGE, Component.literal(block == material.get() ? "Selected" : "Press enter to use it"));
+		}
 	}
 
 	private static final class Control extends AbstractWidget {
@@ -59,7 +243,7 @@ final class SettingRow extends ContainerObjectSelectionList.Entry<SettingRow> {
 		Control(Setting setting) {
 			super(0, 0, 0, 0, Component.literal(setting.label));
 			this.setting = setting;
-			setTooltip(Tooltip.create(Component.literal(setting.label + "\n").append(Component.literal(setting.help).withStyle(ChatFormatting.GRAY))));
+			setTooltip(help(setting));
 		}
 
 		@Override
@@ -94,6 +278,8 @@ final class SettingRow extends ContainerObjectSelectionList.Entry<SettingRow> {
 						g.fill(high - 3, y - 2, high + 4, y + 3, WHITE);
 					}
 				}
+				default -> {
+				}
 			}
 		}
 
@@ -125,6 +311,8 @@ final class SettingRow extends ContainerObjectSelectionList.Entry<SettingRow> {
 					double value = valueAt(num, event.x());
 					draggingLow = num.range && (value < num.lo() || value - num.lo() < num.hi() - value);
 					drag(num, value);
+				}
+				default -> {
 				}
 			}
 		}
@@ -168,6 +356,8 @@ final class SettingRow extends ContainerObjectSelectionList.Entry<SettingRow> {
 					} else {
 						num.set(num.lo(), Math.max(num.hi() + change, num.lo()));
 					}
+				}
+				default -> {
 				}
 			}
 			return true;

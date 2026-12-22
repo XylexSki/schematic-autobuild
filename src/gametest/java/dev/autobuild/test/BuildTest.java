@@ -1,0 +1,632 @@
+package dev.autobuild.test;
+
+import dev.autobuild.AutoBuild;
+import dev.autobuild.Builder;
+import dev.autobuild.Builder.State;
+import dev.autobuild.Config;
+import dev.autobuild.Fit;
+import dev.autobuild.Plan;
+import dev.autobuild.gui.BuilderScreen;
+import fi.dy.masa.litematica.data.DataManager;
+import fi.dy.masa.litematica.schematic.LitematicaSchematic;
+import fi.dy.masa.litematica.schematic.placement.SchematicPlacement;
+import fi.dy.masa.litematica.selection.AreaSelection;
+import fi.dy.masa.litematica.selection.Box;
+import fi.dy.masa.litematica.world.SchematicWorldHandler;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerContext;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerConnection;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.minecraft.client.gui.screens.ConfirmScreen;
+import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.commands.arguments.blocks.BlockStateParser;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Mirror;
+import net.minecraft.world.level.block.Rotation;
+import net.minecraft.world.level.block.state.BlockState;
+import org.lwjgl.glfw.GLFW;
+
+/** Plays a real client: every test builds a real Litematica placement and then checks the blocks on the server. */
+public final class BuildTest implements FabricClientGameTest {
+	private static final int GROUND = -60;
+	private static volatile boolean refuse;
+
+	private ClientGameTestContext context;
+	private TestServerContext server;
+	private int nextX;
+
+	@Override
+	public void runTest(ClientGameTestContext context) {
+		this.context = context;
+		UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
+			if (!refuse || level.isClientSide()) {
+				return InteractionResult.PASS;
+			}
+			// Like protection plugins do, so the client gets its items back.
+			player.containerMenu.sendAllDataToRemote();
+			return InteractionResult.FAIL;
+		});
+		// Slow drawing would starve the server, which then never finishes loading the world.
+		context.getInput().resizeWindow(320, 240);
+		context.runOnClient(mc -> mc.options.menuBackgroundBlurriness().set(0));
+		String only = System.getProperty("autobuild.only", System.getenv().getOrDefault("ONLY", ""));
+		Map<String, Runnable> tests = new LinkedHashMap<>();
+		tests.put("directions", this::directions);
+		tests.put("multi", this::blocksWithSeveralItems);
+		tests.put("house", this::house);
+		tests.put("turned", this::turnedPlacements);
+		tests.put("overlap", this::overlapAndOutside);
+		tests.put("missing", this::missingMaterials);
+		tests.put("pause", this::pauseResumeCancel);
+		tests.put("refused", this::refusedByServer);
+		tests.put("wrong", this::neverBreaks);
+		tests.put("printer", this::printerDoesNotWalk);
+		tests.put("creative", this::creative);
+		if (!only.equals("server")) {
+			try (TestSingleplayerContext world = context.worldBuilder().create()) {
+				server = world.getServer();
+				world.getClientWorld().waitForChunksRender();
+				command("gamemode survival @a");
+				tests.forEach((name, test) -> {
+					if (only.isEmpty() || only.contains(name)) {
+						long start = System.currentTimeMillis();
+						fresh();
+						draw(false);
+						test.run();
+						draw(true);
+						System.out.println("PASSED " + name + " in " + (System.currentTimeMillis() - start) / 1000.0 + " s");
+					}
+				});
+				if (only.isEmpty() || only.contains("leave")) {
+					fresh();
+					command("give @a stone 1");
+					Map<BlockPos, String> blocks = Map.of(at(0, 0, 0), "stone", at(3, 0, 3), "stone");
+					start(place("leave", blocks, at(nextX, GROUND, 0)), at(nextX + 1, GROUND, 1));
+					waitFor(() -> status().contains("Missing 1 Stone"), "leave is half done");
+				}
+			}
+			check(state() == State.OFF, "leaving the world must stop the build, but it is " + state());
+			System.out.println("PASSED stops after leaving the world");
+		}
+		if (only.isEmpty() || only.contains("server")) {
+			dedicatedServer();
+		}
+	}
+
+	// ---- tests ----
+
+	private void directions() {
+		Map<BlockPos, String> blocks = new LinkedHashMap<>();
+		String[] sides = {"north", "south", "east", "west", "up", "down"};
+		// A wall with a stair. The blocks high on its sides need a player on top of it, or below it looking up.
+		for (int x = 0; x < 21; x++) {
+			for (int y = 0; y <= Math.min(3, x); y++) {
+				blocks.put(at(x, y, 4), "stone");
+			}
+		}
+		for (int i = 0; i < 6; i++) {
+			// A ledge to click on, except where the player has to look up.
+			String ledge = sides[i].equals("down") ? "air" : "stone";
+			blocks.put(at(3 * i + 3, 2, 5), ledge);
+			blocks.put(at(3 * i + 5, 2, 3), ledge);
+			blocks.put(at(3 * i + 3, 2, 3), sides[i].equals("up") ? "air" : "stone");
+			if (sides[i].equals("south")) {
+				// A step, because the builder only stands in the middle of a block and the wall top is too close.
+				blocks.put(at(3 * i + 5, 3, 5), "stone");
+			}
+			blocks.put(at(3 * i + 3, 3, 5), "piston[facing=" + sides[i] + "]");
+			blocks.put(at(3 * i + 3, 3, 3), "observer[facing=" + sides[i] + "]");
+			blocks.put(at(3 * i + 5, 3, 3), "dispenser[facing=" + sides[i] + "]");
+		}
+		for (int i = 0; i < 4; i++) {
+			blocks.put(at(3 * i, 0, 12), "oak_stairs[facing=" + sides[i] + ",half=bottom]");
+			// Upside-down stairs are placed against the block they lead to, trapdoors against the one they hang on.
+			Direction side = Direction.byName(sides[i]);
+			blocks.put(at(3 * i + 1, 0, 28), "oak_stairs[facing=" + sides[i] + ",half=top]");
+			blocks.put(at(3 * i + 1, 0, 28).relative(side), "stone");
+			blocks.put(at(3 * i, 0, 16), "repeater[facing=" + sides[i] + ",delay=" + (i + 1) + "]");
+			blocks.put(at(3 * i, 0, 18), "furnace[facing=" + sides[i] + "]");
+			blocks.put(at(3 * i + 1, 0, 32), "oak_trapdoor[facing=" + sides[i] + ",half=" + (i < 2 ? "top" : "bottom") + ",open=" + (i % 2 == 0) + "]");
+			blocks.put(at(3 * i + 1, 0, 32).relative(side.getOpposite()), "stone");
+			blocks.put(at(3 * i, 0, 22), "oak_door[facing=" + sides[i] + ",half=lower,hinge=" + (i < 2 ? "left" : "right") + "]");
+			blocks.put(at(3 * i, 1, 22), "oak_door[facing=" + sides[i] + ",half=upper,hinge=" + (i < 2 ? "left" : "right") + "]");
+			blocks.put(at(3 * i, 0, 24), "white_banner[rotation=" + 4 * i + "]");
+		}
+		int x = 13;
+		for (String axis : new String[] {"x", "y", "z"}) {
+			// A log takes the direction of the face it is placed on.
+			blocks.put(at(x, 0, 12), axis.equals("z") ? "air" : "stone");
+			blocks.put(at(x + 1, 0, 11), axis.equals("z") ? "stone" : "air");
+			blocks.put(at(x + 1, 0, 12), "oak_log[axis=" + axis + "]");
+			x += 3;
+		}
+		blocks.put(at(13, 0, 14), "stone");
+		blocks.put(at(14, 0, 14), "wall_torch[facing=east]");
+		blocks.put(at(13, 0, 15), "hopper[facing=north]");
+		blocks.put(at(16, 0, 14), "hopper[facing=down]");
+		blocks.put(at(18, 0, 14), "torch");
+		blocks.put(at(13, 0, 18), "stone");
+		blocks.put(at(13, 0, 19), "stone_button[face=wall,facing=south]");
+		blocks.put(at(13, 1, 18), "lever[face=floor,facing=west]");
+		blocks.put(at(12, 0, 18), "ladder[facing=west]");
+		blocks.put(at(16, 0, 18), "comparator[facing=east,mode=subtract]");
+		blocks.put(at(16, 0, 20), "chest[facing=north,type=left]");
+		blocks.put(at(17, 0, 20), "chest[facing=north,type=right]");
+		blocks.put(at(16, 0, 22), "chest[facing=south,type=single]");
+		blocks.put(at(17, 0, 22), "chest[facing=south,type=single]");
+		blocks.put(at(14, 0, 24), "red_bed[facing=east,part=foot]");
+		blocks.put(at(15, 0, 24), "red_bed[facing=east,part=head]");
+		buildAll("directions", blocks);
+	}
+
+	private void blocksWithSeveralItems() {
+		Map<BlockPos, String> blocks = new LinkedHashMap<>();
+		blocks.put(at(0, 0, 0), "oak_slab[type=double]");
+		blocks.put(at(2, 0, 0), "oak_slab[type=bottom]");
+		blocks.put(at(4, 0, 0), "oak_slab[type=top]");
+		blocks.put(at(5, 0, 0), "stone");
+		blocks.put(at(6, 0, 0), "candle[candles=3]");
+		blocks.put(at(8, 0, 0), "snow[layers=5]");
+		blocks.put(at(0, 0, 3), "stone");
+		blocks.put(at(0, 1, 3), "stone");
+		blocks.put(at(1, 0, 3), "stone");
+		blocks.put(at(2, 0, 3), "stone");
+		blocks.put(at(2, 1, 3), "stone");
+		blocks.put(at(1, 1, 3), "vine[west=true,east=true]");
+		// The lantern hangs from a block one layer above it.
+		blocks.put(at(5, 0, 3), "stone");
+		blocks.put(at(5, 1, 3), "stone");
+		blocks.put(at(5, 2, 3), "stone");
+		blocks.put(at(6, 2, 3), "stone");
+		blocks.put(at(6, 1, 3), "lantern[hanging=true]");
+		blocks.put(at(8, 0, 3), "stone");
+		blocks.put(at(8, 1, 3), "sand");
+		blocks.put(at(9, 0, 6), "oak_sign[rotation=4]");
+		buildAll("several", blocks);
+	}
+
+	/** The example from the examples folder. The builder has to walk around, climb with the walls and come down for the door. */
+	private void house() {
+		Path file = Path.of(System.getProperty("fabric.client.gametest.testModResourcesPath")).resolve("../../../examples/hut.litematic").normalize();
+		if (!Files.exists(file)) {
+			SchematicPlacement made = place("hut", hut(), BlockPos.ZERO);
+			check(made.getSchematic().writeToFile(file.getParent(), "hut", false), "cannot write " + file);
+		}
+		SchematicPlacement placement = context.computeOnClient(mc -> SchematicPlacement.createFor(
+			LitematicaSchematic.createFromFile(file.getParent(), "hut.litematic"), at(nextX, GROUND, 0), "hut", true, true));
+		removePlacements();
+		context.runOnClient(mc -> DataManager.getSchematicPlacementManager().addSchematicPlacement(placement, false));
+		give(hut());
+		start(placement, at(nextX + 1, GROUND, 2));
+		finish("hut");
+		compare(placement);
+		context.runOnClient(mc -> {
+			mc.player.setYRot(-35);
+			mc.player.setXRot(-5);
+		});
+		teleport(at(nextX - 3, GROUND, -7));
+		screenshot("hut");
+	}
+
+	private static Map<BlockPos, String> hut() {
+		Map<BlockPos, String> blocks = new LinkedHashMap<>();
+		for (int x = 0; x < 6; x++) {
+			for (int z = 0; z < 6; z++) {
+				boolean edge = x == 0 || x == 5 || z == 0 || z == 5;
+				blocks.put(at(x, 0, z), edge ? "cobblestone" : "oak_planks");
+				for (int y = 1; y <= 3; y++) {
+					if (edge && !(x == 2 && z == 0 && y < 3)) {
+						blocks.put(at(x, y, z), y == 2 && (x == 3 || z == 3) ? "glass" : "oak_planks");
+					}
+				}
+			}
+		}
+		blocks.put(at(2, 1, 0), "oak_door[facing=south,half=lower]");
+		blocks.put(at(2, 2, 0), "oak_door[facing=south,half=upper]");
+		for (int x = 0; x < 6; x++) {
+			blocks.put(at(x, 4, 0), "oak_stairs[facing=south]");
+			blocks.put(at(x, 4, 5), "oak_stairs[facing=north]");
+		}
+		blocks.put(at(4, 1, 4), "chest[facing=west]");
+		blocks.put(at(1, 1, 4), "furnace[facing=east]");
+		blocks.put(at(4, 1, 1), "torch");
+		blocks.put(at(7, 0, 1), "piston[facing=up]");
+		blocks.put(at(7, 0, 3), "observer[facing=south]");
+		return blocks;
+	}
+
+	private void turnedPlacements() {
+		Map<BlockPos, String> blocks = new LinkedHashMap<>();
+		blocks.put(at(0, 0, 0), "oak_stairs[facing=east]");
+		blocks.put(at(1, 0, 0), "stone");
+		blocks.put(at(2, 0, 1), "furnace[facing=north]");
+		blocks.put(at(3, 0, 1), "oak_log[axis=x]");
+		for (Mirror mirror : Mirror.values()) {
+			for (Rotation rotation : Rotation.values()) {
+				SchematicPlacement placement = place("turned", blocks, at(nextX, GROUND, 0));
+				context.runOnClient(mc -> {
+					placement.setRotation(rotation, null);
+					placement.setMirror(mirror, null);
+				});
+				check(cells(placement).size() == blocks.size(), "turned plan has " + cells(placement).size() + " blocks");
+				// Litematica draws its own preview in the background, by its own code.
+				for (Plan.Cell cell : cells(placement)) {
+					waitFor(() -> context.computeOnClient(mc -> {
+						boolean same = SchematicWorldHandler.getSchematicWorld().getBlockState(cell.pos) == cell.wanted;
+						if (!same && mc.level.getGameTime() % 40 == 0) {
+							// After a quick swap of placements, Litematica sometimes misses a chunk of its preview.
+							DataManager.getSchematicPlacementManager().markChunkForRebuild(new ChunkPos(cell.pos));
+						}
+						return same;
+					}), rotation + " " + mirror + ": Litematica shows " + cell.wanted + " at " + cell.pos.toShortString());
+				}
+				removePlacements();
+			}
+		}
+		SchematicPlacement placement = place("turned", blocks, at(nextX, GROUND, 0));
+		context.runOnClient(mc -> placement.setRotation(Rotation.CLOCKWISE_90, null));
+		give(blocks);
+		start(placement, at(nextX, GROUND, 0));
+		finish("turned");
+		compare(placement);
+	}
+
+	private void overlapAndOutside() {
+		BlockPos corner = at(nextX, GROUND, 0);
+		Map<BlockPos, String> blocks = Map.of(at(0, 0, 0), "stone", at(3, 0, 3), "stone");
+		SchematicPlacement first = place("first", blocks, corner);
+		SchematicPlacement second = place("second", blocks, corner.offset(2, 0, 2));
+		give(blocks);
+		teleport(corner.offset(-5, 0, 0));
+		context.getInput().pressKey(GLFW.GLFW_KEY_H);
+		context.waitTicks(5);
+		check(status().startsWith("Paused: Stand inside an enabled schematic placement first | Retry in "), status());
+		teleport(corner.offset(3, 0, 2));
+		context.waitTicks(45);
+		check(state() == State.OFF && status().equals("Auto Build failed: " + Builder.OVERLAP), status());
+		screenshot("overlap");
+		// Outside the shared part it is clear again which one is meant.
+		context.runOnClient(mc -> second.toggleEnabled());
+		start(first, corner.offset(3, 0, 2));
+		finish("first");
+		compare(first);
+	}
+
+	private void missingMaterials() {
+		Map<BlockPos, String> blocks = Map.of(at(0, 0, 0), "stone", at(3, 0, 0), "glass", at(3, 0, 3), "glass");
+		SchematicPlacement placement = place("missing", blocks, at(nextX, GROUND, 0));
+		command("give @a stone 1");
+		start(placement, at(nextX + 1, GROUND, 1));
+		waitFor(() -> status().contains("Missing 2 Glass"), "missing glass");
+		check(state() == State.RUNNING, "it should wait, not stop");
+		command("give @a glass 2");
+		finish("missing");
+		compare(placement);
+	}
+
+	private void pauseResumeCancel() {
+		Map<BlockPos, String> blocks = new LinkedHashMap<>();
+		for (int i = 0; i < 25; i++) {
+			blocks.put(at(i % 5, 0, i / 5), "oak_planks");
+		}
+		SchematicPlacement placement = place("pause", blocks, at(nextX, GROUND, 0));
+		give(blocks);
+		// Not in the hotbar, so it has to open the inventory.
+		command("item replace entity @a hotbar.0 with air");
+		command("item replace entity @a inventory.20 with oak_planks 64");
+		context.runOnClient(mc -> AutoBuild.config().all.forEach(setting -> setting.reset()));
+		start(placement, at(nextX + 2, GROUND, 2));
+		draw(true);
+		waitFor(() -> context.computeOnClient(mc -> mc.screen instanceof InventoryScreen), "inventory opens");
+		waitFor(() -> blocks() >= 3, "first blocks");
+		screenshot("building");
+		context.getInput().pressKey(GLFW.GLFW_KEY_H);
+		context.waitTicks(15);
+		check(state() == State.PAUSED, "H should pause");
+		int before = placedOnServer(placement);
+		context.waitTicks(40);
+		check(placedOnServer(placement) == before, "it kept building while paused");
+		context.getInput().pressKey(GLFW.GLFW_KEY_H);
+		waitFor(() -> placedOnServer(placement) >= before + 2, "resume");
+		context.getInput().holdKey(GLFW.GLFW_KEY_S);
+		context.waitTicks(3);
+		check(status().equals("Waiting for your input to stop"), "holding a key: " + status());
+		context.getInput().releaseKey(GLFW.GLFW_KEY_S);
+		context.getInput().pressKey(GLFW.GLFW_KEY_B);
+		context.waitTicks(3);
+		check(context.computeOnClient(mc -> mc.screen instanceof BuilderScreen), "B should open the menu");
+		check(status().equals("Waiting for you to close the menu"), "open menu: " + status());
+		screenshot("menu");
+		context.getInput().pressKey(GLFW.GLFW_KEY_ESCAPE);
+		int then = placedOnServer(placement);
+		waitFor(() -> placedOnServer(placement) >= then + 2, "goes on after the menu");
+		context.runOnClient(mc -> AutoBuild.builder().cancel("Cancelled"));
+		int end = placedOnServer(placement);
+		context.waitTicks(30);
+		check(state() == State.OFF && placedOnServer(placement) == end && end < 25, "cancel");
+		check(!context.computeOnClient(mc -> mc.options.keyShift.isDown() || mc.options.keyUp.isDown()), "keys stay pressed after a cancel");
+	}
+
+	private void refusedByServer() {
+		Map<BlockPos, String> blocks = Map.of(at(0, 0, 0), "stone", at(3, 0, 0), "stone", at(3, 0, 3), "stone", at(0, 0, 3), "stone");
+		SchematicPlacement placement = place("refused", blocks, at(nextX, GROUND, 0));
+		give(blocks);
+		refuse = true;
+		start(placement, at(nextX + 1, GROUND, 1));
+		waitFor(() -> state() == State.PAUSED, "refused blocks pause the build");
+		check(status().contains("server undid the last 3 blocks"), status());
+		refuse = false;
+		context.runOnClient(mc -> AutoBuild.builder().resume());
+		finish("refused");
+		compare(placement);
+	}
+
+	private void neverBreaks() {
+		Map<BlockPos, String> blocks = Map.of(at(0, 0, 0), "stone", at(3, 0, 0), "oak_log[axis=x]", at(3, 3, 3), "stone", at(1, 0, 3), "water");
+		BlockPos corner = at(nextX, GROUND, 0);
+		SchematicPlacement placement = place("wrong", blocks, corner);
+		give(blocks);
+		command("setblock " + text(corner) + " dirt");
+		start(placement, corner.offset(1, 0, 1));
+		waitFor(() -> state() != State.RUNNING, "stops");
+		check(state() == State.PAUSED && status().contains("Stone at " + corner.offset(3, 3, 3).toShortString() + " has no block next to it to click on")
+			&& status().contains("Different in the world: 1, first: Stone") && status().contains("Place by hand: 1 Water"), status());
+		check(status().contains("Oak Log at " + corner.offset(3, 0, 0).toShortString() + " needs a block on its east or west side to click on"), status());
+		check(onServer(corner).is(state("dirt").getBlock()), "the dirt was changed");
+	}
+
+	private void printerDoesNotWalk() {
+		Map<BlockPos, String> blocks = Map.of(at(0, 0, 0), "stone", at(1, 0, 0), "chest[facing=south]", at(1, 1, 0), "stone", at(0, 0, 20), "stone");
+		BlockPos corner = at(nextX, GROUND, 0);
+		SchematicPlacement placement = place("printer", blocks, corner);
+		give(blocks);
+		context.runOnClient(mc -> {
+			AutoBuild.config().mode.set(Config.Mode.PRINTER);
+			AutoBuild.config().alwaysShift.set(false);
+		});
+		start(placement, corner.offset(1, 0, 2));
+		waitFor(() -> status().equals("Nothing to place in reach. Move closer"), "printer builds what is in reach");
+		check(placedOnServer(placement) == 3, "printer placed " + placedOnServer(placement));
+		check(context.computeOnClient(mc -> mc.player.position().distanceTo(corner.offset(1, 0, 2).getBottomCenter())) < 0.01, "printer walked");
+		teleport(corner.offset(1, 0, 19));
+		finish("printer");
+		compare(placement);
+	}
+
+	private void creative() {
+		command("gamemode creative @a");
+		Map<BlockPos, String> blocks = Map.of(at(0, 0, 0), "stone", at(3, 0, 0), "sticky_piston[facing=up]", at(3, 0, 3), "observer[facing=down]");
+		SchematicPlacement placement = place("creative", blocks, at(nextX, GROUND, 0));
+		start(placement, at(nextX + 1, GROUND, 1));
+		finish("creative");
+		compare(placement);
+		command("gamemode survival @a");
+	}
+
+	/** Asks first, then builds over a real connection. */
+	private void dedicatedServer() {
+		context.runOnClient(mc -> AutoBuild.config().allowedServers.clear());
+		try (TestDedicatedServerContext dedicated = context.worldBuilder().createServer(); TestServerConnection connection = dedicated.connect()) {
+			server = dedicated;
+			connection.getClientWorld().waitForChunksRender();
+			fresh();
+			command("gamemode survival @a");
+			Map<BlockPos, String> blocks = Map.of(at(0, 0, 0), "stone", at(3, 0, 0), "piston[facing=up]", at(3, 0, 3), "observer[facing=north]");
+			SchematicPlacement placement = place("server", blocks, at(nextX, GROUND, 0));
+			give(blocks);
+			teleport(at(nextX + 1, GROUND, 1));
+			context.getInput().pressKey(GLFW.GLFW_KEY_H);
+			context.waitTicks(3);
+			check(state() == State.OFF && context.computeOnClient(mc -> mc.screen instanceof ConfirmScreen), "no question before building on a server");
+			screenshot("server-question");
+			context.waitTicks(20);
+			context.clickScreenButton("It is allowed");
+			waitFor(() -> state() == State.RUNNING, "starts after the answer");
+			finish("server");
+			compare(placement);
+			System.out.println("PASSED server");
+		}
+	}
+
+	// ---- helpers ----
+
+	private static BlockPos at(int x, int y, int z) {
+		return new BlockPos(x, y, z);
+	}
+
+	private static String text(BlockPos pos) {
+		return pos.getX() + " " + pos.getY() + " " + pos.getZ();
+	}
+
+	private static void check(boolean ok, String message) {
+		if (!ok) {
+			throw new AssertionError(message);
+		}
+	}
+
+	private static BlockState state(String text) {
+		try {
+			return BlockStateParser.parseForBlock(BuiltInRegistries.BLOCK, text, false).blockState();
+		} catch (Exception e) {
+			throw new IllegalArgumentException(text, e);
+		}
+	}
+
+	/** Default settings, an empty inventory and an untouched piece of ground. */
+	private void fresh() {
+		nextX += 48;
+		removePlacements();
+		context.runOnClient(mc -> {
+			AutoBuild.builder().cancel("Next test");
+			AutoBuild.config().all.forEach(setting -> setting.reset());
+			// Quick but still legal settings. The pause test uses the defaults.
+			AutoBuild.config().planTime.set(20, 20);
+			AutoBuild.config().placeDelay.set(1, 1);
+			AutoBuild.config().aimSpeed.set(60, 90);
+			AutoBuild.config().hotbarDelay.set(0, 0);
+		});
+		command("clear @a");
+		teleport(at(nextX, GROUND, 0));
+	}
+
+	private void removePlacements() {
+		context.runOnClient(mc -> {
+			var manager = DataManager.getSchematicPlacementManager();
+			new ArrayList<>(manager.getAllSchematicsPlacements()).forEach(manager::removeSchematicPlacement);
+		});
+	}
+
+	private SchematicPlacement place(String name, Map<BlockPos, String> blocks, BlockPos origin) {
+		return context.computeOnClient(mc -> {
+			BlockPos max = BlockPos.ZERO;
+			for (BlockPos pos : blocks.keySet()) {
+				max = BlockPos.max(max, pos);
+			}
+			AreaSelection area = new AreaSelection();
+			area.setName(name);
+			area.addSubRegionBox(new Box(BlockPos.ZERO, max, name), true);
+			LitematicaSchematic schematic = LitematicaSchematic.createEmptySchematic(area, "Test");
+			blocks.forEach((pos, text) -> schematic.getSubRegionContainer(name).set(pos.getX(), pos.getY(), pos.getZ(), state(text)));
+			SchematicPlacement placement = SchematicPlacement.createFor(schematic, origin, name, true, true);
+			DataManager.getSchematicPlacementManager().addSchematicPlacement(placement, false);
+			return placement;
+		});
+	}
+
+	private void give(Map<BlockPos, String> blocks) {
+		Map<String, Integer> items = new LinkedHashMap<>();
+		blocks.values().forEach(text -> {
+			BlockState state = state(text);
+			if (!Fit.isSecondHalf(state) && Fit.hasItem(state)) {
+				items.merge(BuiltInRegistries.ITEM.getKey(state.getBlock().asItem()).toString(), Fit.itemsMissing(state("air"), state), Integer::sum);
+			}
+		});
+		items.forEach((item, count) -> command("give @a " + item + " " + count));
+		context.waitTicks(3);
+	}
+
+	private void buildAll(String name, Map<BlockPos, String> blocks) {
+		SchematicPlacement placement = place(name, blocks, at(nextX, GROUND, 0));
+		give(blocks);
+		start(placement, at(nextX + 1, GROUND, 2));
+		finish(name);
+		compare(placement);
+	}
+
+	private void start(SchematicPlacement placement, BlockPos feet) {
+		teleport(feet);
+		context.getInput().pressKey(GLFW.GLFW_KEY_H);
+		context.waitTicks(2);
+		check(state() == State.RUNNING, placement.getName() + " did not start: " + status());
+	}
+
+	private void finish(String name) {
+		waitFor(() -> state() != State.RUNNING, name + " finishes");
+		if (!status().startsWith("Done. ")) {
+			screenshot("failed-" + name);
+			throw new AssertionError(name + ": " + status() + "\n" + context.computeOnClient(mc -> AutoBuild.builder().plan() == null ? "" : AutoBuild.builder().plan().cells.stream()
+				.filter(cell -> cell.status != Fit.Status.DONE).map(cell -> cell.pos.toShortString() + " " + cell.wanted + " " + cell.status + " " + cell.blocked)
+				.collect(java.util.stream.Collectors.joining("\n"))));
+		}
+	}
+
+	private void screenshot(String name) {
+		context.getInput().resizeWindow(1280, 720);
+		draw(true);
+		context.waitTicks(2);
+		context.takeScreenshot(name);
+		context.getInput().resizeWindow(320, 240);
+	}
+
+	/** Without drawing, the tests run many times faster on machines without a graphics card. */
+	private void draw(boolean on) {
+		context.runOnClient(mc -> {
+			mc.noRender = !on;
+			mc.options.guiScale().set(2);
+			mc.resizeDisplay();
+		});
+	}
+
+	private void waitFor(java.util.function.BooleanSupplier done, String what) {
+		for (int i = 0; i < 8000; i++) {
+			if (done.getAsBoolean()) {
+				return;
+			}
+			context.waitTick();
+			if (i % 400 == 399) {
+				System.out.println("WAITING " + what + ": " + status() + ", " + blocks() + " blocks, player at " + context.computeOnClient(mc -> mc.player.blockPosition().toShortString()));
+			}
+		}
+		screenshot("timeout");
+		throw new AssertionError("Timeout: " + what + ". Status: " + status() + ", left " + context.computeOnClient(mc ->
+			AutoBuild.builder().plan() == null ? -1 : AutoBuild.builder().plan().left()));
+	}
+
+	/** Compares every block of the plan with what the server has, not with what the client believes. */
+	private void compare(SchematicPlacement placement) {
+		context.waitTicks(10);
+		List<Plan.Cell> cells = cells(placement);
+		List<String> bad = new ArrayList<>();
+		for (Plan.Cell cell : cells) {
+			BlockState real = onServer(cell.pos);
+			if (Fit.status(real, cell.wanted) != Fit.Status.DONE) {
+				bad.add(cell.pos.toShortString() + " wanted " + cell.wanted + " but the server has " + real);
+			}
+		}
+		if (!bad.isEmpty()) {
+			screenshot("bad-" + placement.getName());
+		}
+		check(bad.isEmpty(), placement.getName() + ": " + String.join("\n", bad));
+		System.out.println("CHECKED " + placement.getName() + ": " + cells.size() + " blocks right on the server, client says: " + status());
+	}
+
+	private List<Plan.Cell> cells(SchematicPlacement placement) {
+		return context.computeOnClient(mc -> {
+			Plan plan = new Plan(placement, mc.level, 1);
+			plan.work(Long.MAX_VALUE);
+			return plan.cells;
+		});
+	}
+
+	private int placedOnServer(SchematicPlacement placement) {
+		return (int) cells(placement).stream().filter(cell -> onServer(cell.pos).is(cell.wanted.getBlock())).count();
+	}
+
+	private BlockState onServer(BlockPos pos) {
+		return server.computeOnServer(s -> s.overworld().getBlockState(pos));
+	}
+
+	private void teleport(BlockPos pos) {
+		command("tp @a " + (pos.getX() + 0.5) + " " + pos.getY() + " " + (pos.getZ() + 0.5));
+		context.waitTicks(10);
+	}
+
+	private void command(String command) {
+		server.runCommand(command);
+	}
+
+	private State state() {
+		return context.computeOnClient(mc -> AutoBuild.builder().state());
+	}
+
+	private String status() {
+		return context.computeOnClient(mc -> AutoBuild.builder().status());
+	}
+
+	private int blocks() {
+		return context.computeOnClient(mc -> AutoBuild.builder().blocks());
+	}
+}

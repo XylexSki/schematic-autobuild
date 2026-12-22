@@ -1,0 +1,6 @@
+{
+  "key.category.autobuild.keys": "AutoBuild",
+  "key.autobuild.toggle": "Start / pause / resume",
+  "key.autobuild.menu": "Open menu",
+  "key.autobuild.cancel": "Cancel build"
+}

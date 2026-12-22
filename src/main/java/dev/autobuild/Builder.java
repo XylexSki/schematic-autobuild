@@ -1,0 +1,663 @@
+package dev.autobuild;
+
+import dev.autobuild.Clicks.Click;
+import dev.autobuild.Config.Mode;
+import dev.autobuild.Fit.Status;
+import dev.autobuild.Plan.Cell;
+import dev.autobuild.Plan.Layer;
+import dev.autobuild.Targets.Target;
+import fi.dy.masa.litematica.config.Configs;
+import fi.dy.masa.litematica.schematic.placement.SchematicPlacement;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Deque;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.stream.Collectors;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.ConfirmScreen;
+import net.minecraft.client.gui.screens.inventory.AbstractSignEditScreen;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.multiplayer.PlayerInfo;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.Pose;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+
+/** Runs one build from start to finish. Everything happens on the client tick, through normal player actions. */
+public final class Builder {
+	public enum State {
+		OFF, RUNNING, PAUSED
+	}
+
+	private record Placed(Cell cell, BlockState before, int due) {
+	}
+
+	public static final String OVERLAP = "You are inside multiple overlapping schematics, and the mod can't tell which one to build."
+		+ " Move into one schematic area and try again.";
+	private static final int RETRY_TICKS = 40;
+	private static final int SETTLE_TICKS = 6;
+	private static final int JOB_TICKS = 100;
+	private static final int REFUSALS_PER_BLOCK = 3;
+	private static final int MISSES_PER_BLOCK = 8;
+	private static final int SPEED_WINDOW = 100;
+	private static final int FACING_EXTRA_TICKS = 1;
+
+	private final Minecraft mc = Minecraft.getInstance();
+	private final Config config;
+	private final Random random;
+	private final Keys keys = new Keys();
+	private final Aim aim;
+	private final Walker walker;
+	private final Stock stock;
+
+	private State state = State.OFF;
+	private String status = "";
+	private boolean problem;
+	private int tick;
+	private int hideAt;
+	private ClientLevel level;
+	private Plan plan;
+	private Targets targets;
+	private Target job;
+	/** The layer that has no spot on top of it. */
+	private Layer noClimb;
+	private int jobEnds;
+	private int clickAt;
+	private int holdUntil;
+	private int retryAt;
+	private int breakUntil;
+	private int nextBreak;
+	private final List<Placed> placed = new ArrayList<>();
+	private final Deque<Integer> recent = new ArrayDeque<>();
+	private int blocks;
+	private int blocksAtRetry;
+	private int activeTicks;
+	private int undone;
+
+	public Builder(Config config, Random random) {
+		this.config = config;
+		this.random = random;
+		aim = new Aim(config, random);
+		walker = new Walker(config, random, keys, aim);
+		stock = new Stock(config, random);
+	}
+
+	static int ticks(double ms) {
+		return (int) Math.round(ms / 50);
+	}
+
+	// ---- what the player can do ----
+
+	/** Start, pause or resume. */
+	public void toggle() {
+		switch (state) {
+			case OFF -> start();
+			case RUNNING -> pause("Press " + AutoBuild.toggleKey() + " to resume", false);
+			case PAUSED -> resume();
+		}
+	}
+
+	public void start() {
+		if (mc.player == null || state != State.OFF) {
+			return;
+		}
+		String server = server();
+		if (server != null && !config.allowedServers.contains(server)) {
+			mc.setScreen(new ConfirmScreen(yes -> {
+				mc.setScreen(null);
+				if (yes) {
+					config.allowedServers.add(server);
+					config.save();
+					start();
+				}
+			}, Component.literal("Does this server allow automatic building?"), Component.literal("AutoBuild places blocks for you. Many servers"
+				+ " forbid that and may ban you for it. Only continue if the rules of " + server + " clearly allow it, or you have permission."
+				+ " AutoBuild does not hide itself."), Component.literal("It is allowed"), Component.literal("Cancel")));
+			return;
+		}
+		level = mc.level;
+		plan = null;
+		blocks = 0;
+		blocksAtRetry = 0;
+		activeTicks = 0;
+		undone = 0;
+		breakUntil = 0;
+		nextBreak = config.blockCount.asInt();
+		retryAt = 0;
+		recent.clear();
+		state = State.RUNNING;
+		say("Planning", false);
+	}
+
+	public void pause(String reason, boolean isProblem) {
+		if (state == State.RUNNING) {
+			letGo();
+			state = State.PAUSED;
+			say("Paused: " + reason, isProblem);
+		}
+	}
+
+	public void resume() {
+		if (state == State.PAUSED) {
+			state = State.RUNNING;
+			undone = 0;
+			retryAt = 0;
+			if (plan != null) {
+				plan.unblockAll();
+			}
+			say("Building", false);
+		}
+	}
+
+	public void cancel(String reason) {
+		if (state != State.OFF) {
+			end(reason, false);
+		}
+	}
+
+	private void end(String message, boolean isProblem) {
+		letGo();
+		state = State.OFF;
+		plan = null;
+		targets = null;
+		level = null;
+		say(message, isProblem);
+		hideAt = tick + 200;
+	}
+
+	private void letGo() {
+		keys.release();
+		aim.stop();
+		walker.stop();
+		stock.cancel();
+		placed.clear();
+		job = null;
+		if (targets != null) {
+			targets.reset();
+		}
+	}
+
+	/** The address to ask about, or null in the player's own world. */
+	private String server() {
+		if (mc.hasSingleplayerServer()) {
+			return null;
+		}
+		return mc.getCurrentServer() == null ? "this server" : mc.getCurrentServer().ip;
+	}
+
+	// ---- what the screen shows ----
+
+	public State state() {
+		return state;
+	}
+
+	public String status() {
+		return status;
+	}
+
+	public boolean isProblem() {
+		return problem;
+	}
+
+	public boolean isVisible() {
+		return state != State.OFF || tick < hideAt;
+	}
+
+	public Plan plan() {
+		return plan;
+	}
+
+	public int blocks() {
+		return blocks;
+	}
+
+	public int activeSeconds() {
+		return activeTicks / 20;
+	}
+
+	public double blocksPerSecond() {
+		return recent.size() * 20.0 / Math.max(20, Math.min(SPEED_WINDOW, activeTicks));
+	}
+
+	/** Items that the unfinished blocks need and the inventory lacks, biggest first. */
+	public List<ItemStack> missing() {
+		if (plan == null || mc.player == null || mc.player.hasInfiniteMaterials()) {
+			return List.of();
+		}
+		List<ItemStack> missing = new ArrayList<>();
+		plan.needed.reference2IntEntrySet().forEach(entry -> {
+			int lack = entry.getIntValue() - Stock.count(mc.player, entry.getKey());
+			if (lack > 0) {
+				missing.add(new ItemStack(entry.getKey(), lack));
+			}
+		});
+		missing.sort(Comparator.comparingInt(ItemStack::getCount).reversed());
+		return missing;
+	}
+
+	private void say(String message, boolean isProblem) {
+		if (isProblem && !message.equals(status)) {
+			tell(message, true);
+		}
+		status = message;
+		problem = isProblem;
+	}
+
+	private void tell(String message, boolean isProblem) {
+		if (mc.player != null) {
+			mc.player.displayClientMessage(Component.literal("[AutoBuild] ").withStyle(ChatFormatting.GOLD)
+				.append(Component.literal(message).withStyle(isProblem ? ChatFormatting.RED : ChatFormatting.WHITE)), false);
+		}
+	}
+
+	// ---- the tick ----
+
+	/** Between two ticks. */
+	public void frame() {
+		if (state == State.RUNNING && mc.player != null) {
+			aim.frame(mc.player, mc.getDeltaTracker().getGameTimeDeltaPartialTick(false));
+		}
+	}
+
+	public void tick() {
+		tick++;
+		if (state == State.OFF || mc.isPaused()) {
+			return;
+		}
+		if (mc.level != level || mc.player == null) {
+			end("Stopped: you left the world", false);
+			return;
+		}
+		if (state == State.RUNNING) {
+			try {
+				run(mc.player);
+			} catch (RuntimeException e) {
+				AutoBuild.LOG.error("The build stopped because of a bug", e);
+				end("Stopped: internal error, see the game log", true);
+			}
+		}
+	}
+
+	private void run(LocalPlayer player) {
+		aim.begin(player);
+		if (!player.isAlive()) {
+			pause("You died. Go back to the build and press " + AutoBuild.toggleKey(), true);
+			return;
+		}
+		if (player.isSpectator() || !player.mayBuild()) {
+			pause("You cannot place blocks in this game mode", true);
+			return;
+		}
+		if (Configs.Generic.EASY_PLACE_MODE.getBooleanValue()) {
+			pause("Turn off Easy Place in Litematica first. It changes what a click does", true);
+			return;
+		}
+		if (plan == null && !findPlan(player)) {
+			return;
+		}
+		if (plan.isGone()) {
+			end("Stopped: the schematic was removed or disabled", true);
+			return;
+		}
+		if (plan.isChanged()) {
+			letGo();
+			makePlan(plan.placement);
+			return;
+		}
+		activeTicks++;
+		plan.work(System.nanoTime() + budget() / 2);
+		confirm();
+		while (!recent.isEmpty() && recent.getFirst() < activeTicks - SPEED_WINDOW) {
+			recent.removeFirst();
+		}
+		if (state != State.RUNNING || isWaiting(player)) {
+			return;
+		}
+		if (!plan.isReady()) {
+			say("Planning", false);
+			return;
+		}
+		build(player, System.nanoTime() + budget() / 2);
+	}
+
+	private long budget() {
+		return config.planTime.asInt() * 1_000_000L;
+	}
+
+	private boolean findPlan(LocalPlayer player) {
+		if (tick < retryAt) {
+			say("Paused: Stand inside an enabled schematic placement first | Retry in " + secondsTo(retryAt) + "s", false);
+			return false;
+		}
+		List<SchematicPlacement> here = Plan.placementsAt(player.blockPosition());
+		if (here.size() > 1) {
+			end("Auto Build failed: " + OVERLAP, true);
+			return false;
+		}
+		if (here.isEmpty()) {
+			retryAt = tick + RETRY_TICKS;
+			return findPlan(player);
+		}
+		if (!makePlan(here.getFirst())) {
+			return false;
+		}
+		tell("Auto Build started: " + plan.placement.getName(), false);
+		return true;
+	}
+
+	private boolean makePlan(SchematicPlacement placement) {
+		try {
+			plan = new Plan(placement, level, config.startLayer.asInt());
+			targets = new Targets(config, plan, cell -> cell.status == Status.CLICK || stock.has(mc.player, cell.item));
+			say("Planning", false);
+			return true;
+		} catch (IllegalStateException e) {
+			end("Auto Build failed: " + e.getMessage(), true);
+			return false;
+		}
+	}
+
+	private int secondsTo(int then) {
+		return Math.max(1, (then - tick + 19) / 20);
+	}
+
+	/** Things that hold the build for a while. It goes on by itself. */
+	private boolean isWaiting(LocalPlayer player) {
+		if (stock.ownsScreen() || mc.screen == null) {
+			if (keys.playerIsBusy(config.mode.get() == Mode.PRINTER)) {
+				holdUntil = tick + (int) Math.round(config.inputStop.lo() * 20) + 1;
+			}
+			if (tick < holdUntil) {
+				return hold("Waiting for your input to stop");
+			}
+		} else if (mc.screen instanceof AbstractSignEditScreen && !placed.isEmpty()) {
+			// The server opens the editor for every placed sign.
+			mc.screen.onClose();
+		} else {
+			return hold("Waiting for you to close the menu");
+		}
+		if (player.isPassenger() || player.isSleeping() || player.isFallFlying()) {
+			return hold("Paused: Get up or land first");
+		}
+		if (tick < breakUntil) {
+			int seconds = secondsTo(breakUntil);
+			return hold(String.format("Taking a break | %d:%02d left", seconds / 60, seconds % 60));
+		}
+		return false;
+	}
+
+	private boolean hold(String message) {
+		keys.release();
+		aim.stop();
+		walker.stop();
+		stock.cancel();
+		job = null;
+		targets.reset();
+		say(message, false);
+		return true;
+	}
+
+	private void build(LocalPlayer player, long deadline) {
+		if (stock.tick()) {
+			return;
+		}
+		if (job == null && config.offhandTotem.get() && tick % 20 == 0 && stock.refillTotem(player)) {
+			return;
+		}
+		if (walker.tick(player)) {
+			return;
+		}
+		if (job != null) {
+			work(player);
+			return;
+		}
+		boolean auto = walks(player);
+		Layer layer = plan.lowestOpen();
+		if (layer == null) {
+			finishOrRetry();
+			return;
+		}
+		if (auto) {
+			// Stay crouched between two blocks.
+			keys.walk(false, false, mc.options.keyShift.isDown());
+			if (!player.onGround() || player.getDeltaMovement().horizontalDistance() > 0.03) {
+				return;
+			}
+		}
+		if (auto && noClimb != layer && !Targets.isOnTop(player.getY(), layer) && plan.isAnyOpenAbove(layer)) {
+			// Get on top now: once this layer is finished, the step up would be too high.
+			walk(player, layer, true, deadline);
+			return;
+		}
+		job = targets.near(player, auto ? layer : null, tick, deadline);
+		if (job != null) {
+			jobEnds = tick + JOB_TICKS;
+			say("Building", false);
+			work(player);
+		} else if (targets.isNearDone()) {
+			if (auto) {
+				walk(player, layer, false, deadline);
+			} else {
+				keys.release();
+				targets.reset();
+				if (!waitForItems(null)) {
+					say(config.mode.get() == Mode.AUTO ? "Paused: Stop flying, or use Printer mode" : "Nothing to place in reach. Move closer", false);
+				}
+			}
+		}
+	}
+
+	private void walk(LocalPlayer player, Layer layer, boolean onTop, long deadline) {
+		if (!placed.isEmpty() || waitForItems(layer)) {
+			// What was just placed may open or close a way.
+			return;
+		}
+		PathSearch.Spot spot = targets.far(player, layer, onTop, tick, deadline);
+		if (spot != null) {
+			say("Walking to the next block", false);
+			targets.reset();
+			walker.start(spot);
+		} else if (targets.isFarDone()) {
+			targets.reset();
+			noClimb = onTop ? layer : noClimb;
+		}
+	}
+
+	/** True when nothing in the layer, or in the whole plan for null, can be placed with the items in the inventory. */
+	private boolean waitForItems(Layer layer) {
+		if (tick < retryAt) {
+			say(status.replaceFirst("Retry in \\d+s", "Retry in " + secondsTo(retryAt) + "s"), false);
+			return true;
+		}
+		List<Cell> open = (layer == null ? plan.cells : layer.cells).stream().filter(Cell::isOpen).toList();
+		if (open.isEmpty() || open.stream().anyMatch(cell -> cell.status == Status.CLICK || stock.has(mc.player, cell.item))) {
+			return false;
+		}
+		retryAt = tick + RETRY_TICKS;
+		String items = missing().stream().limit(3).map(stack -> stack.getCount() + " " + stack.getItemName().getString()).collect(Collectors.joining(", "));
+		say("Paused: Missing " + items + " | Retry in " + secondsTo(retryAt) + "s", false);
+		return true;
+	}
+
+	private void finishOrRetry() {
+		if (!placed.isEmpty()) {
+			return;
+		}
+		if (plan.left() > 0 && blocks > blocksAtRetry) {
+			// Blocks placed since the last try may support what was not possible before.
+			blocksAtRetry = blocks;
+			plan.unblockAll();
+			targets.reset();
+			return;
+		}
+		String rest = rest();
+		if (plan.left() > 0) {
+			pause(rest, true);
+		} else {
+			String message = "Done. Blocks placed: " + blocks + (rest.isEmpty() ? "" : ". " + rest);
+			tell(message, false);
+			end(message, false);
+		}
+	}
+
+	/** What is not built and why. */
+	private String rest() {
+		List<String> parts = new ArrayList<>();
+		long far = plan.cells.stream().filter(cell -> cell.status == null).count();
+		if (far > 0) {
+			parts.add("In chunks that are not loaded: " + far + ". Go closer");
+		}
+		Map<String, Cell> reasons = new LinkedHashMap<>();
+		plan.cells.stream().filter(cell -> cell.blocked != null).forEach(cell -> reasons.putIfAbsent(cell.blocked, cell));
+		if (!reasons.isEmpty()) {
+			parts.add("Blocks left: " + (plan.left() - far));
+			reasons.values().stream().limit(2).forEach(cell -> parts.add(name(cell) + " " + cell.blocked));
+		}
+		if (plan.wrong() > 0) {
+			Cell cell = plan.cells.stream().filter(c -> c.status == Status.WRONG).findFirst().orElseThrow();
+			parts.add("Different in the world: " + plan.wrong() + ", first: " + name(cell) + ". Break them yourself");
+		}
+		if (!plan.byHand.isEmpty()) {
+			parts.add("Place by hand: " + plan.byHand.reference2IntEntrySet().stream().limit(3)
+				.map(entry -> entry.getIntValue() + " " + entry.getKey().getName().getString()).collect(Collectors.joining(", ")));
+		}
+		if (plan.outside() > 0) {
+			parts.add("Outside the world limits: " + plan.outside());
+		}
+		return String.join(". ", parts);
+	}
+
+	private static String name(Cell cell) {
+		return cell.wanted.getBlock().getName().getString() + " at " + cell.pos.toShortString();
+	}
+
+	// ---- one block ----
+
+	private void work(LocalPlayer player) {
+		Cell cell = job.cell();
+		Click click = job.click();
+		plan.refresh(cell);
+		if (!cell.isOpen() || tick > jobEnds) {
+			miss();
+			return;
+		}
+		if (cell.status != Status.CLICK && !stock.hold(player, cell.item)) {
+			if (!stock.has(player, cell.item)) {
+				drop(0);
+			}
+			return;
+		}
+		boolean exact = cell.status != Status.CLICK && Fit.hasDirection(cell.wanted);
+		// Pistons and observers use the head rotation, which the server updates one tick after it hears about it.
+		int holdTicks = exact ? Math.max(1, ticks(config.holdAim.lo())) + FACING_EXTRA_TICKS : 0;
+		if (click.jump() != null) {
+			jump(player, cell, click, exact, holdTicks);
+			return;
+		}
+		if (walks(player)) {
+			keys.walk(false, false, click.sneak());
+		} else {
+			keys.sneak(click.sneak());
+		}
+		Vec3 eye = player.position().add(0, player.getEyeHeight(click.sneak() ? Pose.CROUCHING : Pose.STANDING), 0);
+		Vec3 look = click.point().subtract(eye);
+		if (look.length() > player.blockInteractionRange()) {
+			drop(0);
+			return;
+		}
+		aim.look(player, Clicks.yaw(look), Clicks.pitch(look), exact ? config.facingSpeed.lo() : 1);
+		boolean ready = player.getLastSentInput().shift() == click.sneak() && Math.abs(player.getEyeY() - eye.y) < 0.01 && aim.left(player) < 3
+			&& aim.held() >= holdTicks;
+		if (ready && tick >= clickAt) {
+			click(player, cell, click.sneak());
+		}
+	}
+
+	/** Builds below the player's own feet, to get higher together with the wall. */
+	private void jump(LocalPlayer player, Cell cell, Click click, boolean exact, int holdTicks) {
+		aim.look(player, Clicks.yaw(click.jump()), Clicks.pitch(click.jump()), exact ? config.facingSpeed.lo() : 1);
+		boolean ready = aim.left(player) < 1 && aim.held() >= holdTicks && tick >= clickAt && player.getLastSentInput().shift() == click.sneak();
+		keys.walk(false, ready && player.onGround(), click.sneak());
+		if (ready && player.getY() >= cell.pos.getY() + 1) {
+			click(player, cell, click.sneak());
+		}
+	}
+
+	private boolean walks(LocalPlayer player) {
+		return config.mode.get() == Mode.AUTO && !player.getAbilities().flying;
+	}
+
+	private void miss() {
+		Cell cell = job.cell();
+		drop(10);
+		if (cell.isOpen() && ++cell.tries > MISSES_PER_BLOCK) {
+			plan.block(cell, "could not be clicked, something may be in the way");
+		}
+	}
+
+	private void drop(int skipTicks) {
+		job.cell().skipUntil = tick + skipTicks;
+		job = null;
+		targets.reset();
+	}
+
+	private void click(LocalPlayer player, Cell cell, boolean sneak) {
+		mc.gameRenderer.pick(1);
+		if (mc.hitResult == null || mc.hitResult.getType() != HitResult.Type.BLOCK || !Clicks.gives(player, plan, cell, player.position(),
+			(BlockHitResult) mc.hitResult, player.getMainHandItem(), sneak, player.getYRot(), player.getXRot())) {
+			// Something moved in between, so plan this block again.
+			miss();
+			return;
+		}
+		BlockState before = level.getBlockState(cell.pos);
+		if (mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, (BlockHitResult) mc.hitResult) instanceof InteractionResult.Success success
+			&& success.swingSource() == InteractionResult.SwingSource.CLIENT) {
+			player.swing(InteractionHand.MAIN_HAND);
+		}
+		PlayerInfo info = player.connection.getPlayerInfo(player.getUUID());
+		int due = tick + SETTLE_TICKS + Math.min(40, info == null ? 0 : ticks(info.getLatency()));
+		placed.add(new Placed(cell, before, due));
+		clickAt = tick + (int) Math.round(config.placeDelay.sample(random));
+		drop(due - tick + 1);
+	}
+
+	/** After the server had time to answer, checks what is really there. */
+	private void confirm() {
+		while (!placed.isEmpty() && placed.getFirst().due <= tick) {
+			Placed last = placed.removeFirst();
+			Cell cell = last.cell;
+			int tries = cell.tries;
+			plan.refresh(cell);
+			if (level.getBlockState(cell.pos) != last.before) {
+				blocks++;
+				undone = 0;
+				recent.addLast(activeTicks);
+				if (config.breaks.get() && server() != null && blocks >= nextBreak) {
+					nextBreak = blocks + config.blockCount.asInt();
+					breakUntil = tick + config.breakMinutes.asInt() * 1200;
+				}
+				continue;
+			}
+			undone++;
+			cell.tries = tries + 1;
+			if (cell.tries >= REFUSALS_PER_BLOCK) {
+				plan.block(cell, "was refused by the server");
+			}
+			if (config.ghostStop.get() && undone >= config.ghostCount.asInt()) {
+				pause("The server undid the last " + undone + " blocks. You may not be allowed to build here", true);
+				return;
+			}
+		}
+	}}

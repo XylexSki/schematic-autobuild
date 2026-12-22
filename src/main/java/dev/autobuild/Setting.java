@@ -1,0 +1,206 @@
+package dev.autobuild;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonPrimitive;
+import java.util.Random;
+
+/** One option. Values from the config file or the keyboard are checked and kept inside their limits. */
+public abstract sealed class Setting {
+	public final String key;
+	public final String label;
+	public final String help;
+
+	private Setting(String key, String label, String help) {
+		this.key = key;
+		this.label = label;
+		this.help = help;
+	}
+
+	public abstract void reset();
+
+	public abstract String text();
+
+	abstract JsonElement save();
+
+	/** Throws a RuntimeException when the value has the wrong type. */
+	abstract void load(JsonElement json);
+
+	public static final class Bool extends Setting {
+		private final boolean initial;
+		private boolean value;
+
+		Bool(String key, String label, boolean initial, String help) {
+			super(key, label, help);
+			this.initial = initial;
+			reset();
+		}
+
+		public boolean get() {
+			return value;
+		}
+
+		public void set(boolean value) {
+			this.value = value;
+		}
+
+		@Override
+		public void reset() {
+			value = initial;
+		}
+
+		@Override
+		public String text() {
+			return value ? "On" : "Off";
+		}
+
+		@Override
+		JsonElement save() {
+			return new JsonPrimitive(value);
+		}
+
+		@Override
+		void load(JsonElement json) {
+			value = json.getAsBoolean();
+		}
+	}
+
+	public static final class Choice<E extends Enum<E>> extends Setting {
+		private final E initial;
+		private E value;
+
+		Choice(String key, String label, E initial, String help) {
+			super(key, label, help);
+			this.initial = initial;
+			reset();
+		}
+
+		public E get() {
+			return value;
+		}
+
+		public void set(E value) {
+			this.value = value;
+		}
+
+		public void cycle(int step) {
+			E[] all = initial.getDeclaringClass().getEnumConstants();
+			value = all[Math.floorMod(value.ordinal() + step, all.length)];
+		}
+
+		@Override
+		public void reset() {
+			value = initial;
+		}
+
+		@Override
+		public String text() {
+			return value.toString();
+		}
+
+		@Override
+		JsonElement save() {
+			return new JsonPrimitive(value.name());
+		}
+
+		@Override
+		void load(JsonElement json) {
+			value = Enum.valueOf(initial.getDeclaringClass(), json.getAsString());
+		}
+	}
+
+	/** A number, or a minimum and a maximum from which a fresh value is drawn each time. */
+	public static final class Num extends Setting {
+		public final double min;
+		public final double max;
+		public final double step;
+		public final boolean range;
+		private final double[] initial;
+		private double lo;
+		private double hi;
+
+		private Num(String key, String label, double lo, double hi, boolean range, double min, double max, double step, String help) {
+			super(key, label, help);
+			this.min = min;
+			this.max = max;
+			this.step = step;
+			this.range = range;
+			initial = new double[] {lo, hi};
+			reset();
+		}
+
+		static Num one(String key, String label, double value, double min, double max, double step, String help) {
+			return new Num(key, label, value, value, false, min, max, step, help);
+		}
+
+		static Num range(String key, String label, double lo, double hi, double min, double max, double step, String help) {
+			return new Num(key, label, lo, hi, true, min, max, step, help);
+		}
+
+		public double lo() {
+			return lo;
+		}
+
+		public double hi() {
+			return hi;
+		}
+
+		public int asInt() {
+			return (int) Math.round(lo);
+		}
+
+		public double sample(Random random) {
+			return lo + random.nextDouble() * (hi - lo);
+		}
+
+		/** Rounds to the step, clamps to the limits and puts the two ends in order. */
+		public void set(double a, double b) {
+			a = tidy(a);
+			b = range ? tidy(b) : a;
+			lo = Math.min(a, b);
+			hi = Math.max(a, b);
+		}
+
+		private double tidy(double value) {
+			if (Double.isNaN(value)) {
+				throw new IllegalArgumentException("Not a number");
+			}
+			double steps = Math.round((Math.clamp(value, min, max) - min) / step);
+			return Math.clamp(Math.round((min + steps * step) * 1000) / 1000.0, min, max);
+		}
+
+		@Override
+		public void reset() {
+			set(initial[0], initial[1]);
+		}
+
+		@Override
+		public String text() {
+			return range ? show(lo) + " - " + show(hi) : show(lo);
+		}
+
+		private static String show(double value) {
+			return value == Math.rint(value) ? String.valueOf((long) value) : String.valueOf(value);
+		}
+
+		@Override
+		JsonElement save() {
+			if (!range) {
+				return new JsonPrimitive(lo);
+			}
+			JsonArray both = new JsonArray();
+			both.add(lo);
+			both.add(hi);
+			return both;
+		}
+
+		@Override
+		void load(JsonElement json) {
+			if (range) {
+				set(json.getAsJsonArray().get(0).getAsDouble(), json.getAsJsonArray().get(1).getAsDouble());
+			} else {
+				set(json.getAsDouble(), json.getAsDouble());
+			}
+		}
+	}
+}

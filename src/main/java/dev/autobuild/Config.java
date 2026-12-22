@@ -1,0 +1,148 @@
+package dev.autobuild;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import dev.autobuild.Setting.Bool;
+import dev.autobuild.Setting.Choice;
+import dev.autobuild.Setting.Num;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
+
+/** All options, kept in config/autobuild.json. */
+public final class Config {
+	public enum Mode {
+		AUTO("Auto"), PRINTER("Printer");
+
+		private final String text;
+
+		Mode(String text) {
+			this.text = text;
+		}
+
+		@Override
+		public String toString() {
+			return text;
+		}
+	}
+
+	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+
+	public final Choice<Mode> mode = new Choice<>("buildMode", "Build mode", Mode.AUTO,
+		"Auto walks and builds upward from the starting layer. Printer never walks: you move, it aims and builds what is in reach.");
+	public final Num startLayer = Num.one("startLayer", "Starting layer", 1, 1, 384, 1,
+		"First schematic layer to build. 1 is the bottom. Lower layers are left alone.");
+	public final Bool teamwork = new Bool("teamwork", "Teamwork", false,
+		"Split each layer like a pizza between you and the players close to the build. You do your slice first, then help with the rest.");
+	public final Bool alwaysShift = new Bool("alwaysShift", "Always shift", true,
+		"Crouch for every placement. When off, it only crouches to click on chests, doors and other blocks that would open.");
+	public final Num holdAim = Num.one("holdAimMs", "Hold aim (ms)", 150, 100, 500, 10,
+		"How long to keep looking the same way before placing a block that has a direction. The server needs this time to know where you look.");
+	public final Num facingSpeed = Num.one("facingSpeed", "Facing speed", 1, 1, 4, 1,
+		"Turns this many times faster for blocks that have a direction.");
+	public final Num placeDelay = Num.range("placeDelayTicks", "Place delay (ticks)", 4, 8, 1, 40, 1,
+		"Wait between placements. A new value is picked from this range each time. 20 ticks are 1 second.");
+	public final Bool breaks = new Bool("takeBreaks", "Take breaks", true,
+		"On servers, rest after a set number of placed blocks. You stay where you are and stay connected.");
+	public final Num blockCount = Num.one("breakAfterBlocks", "Block count", 6400, 100, 10000, 100,
+		"Blocks to place before a break.");
+	public final Num breakMinutes = Num.one("breakMinutes", "Break (minutes)", 9, 1, 60, 1,
+		"How long a break lasts.");
+	public final Bool ghostStop = new Bool("stopOnGhostBlocks", "Stop on ghost blocks", true,
+		"Pause when the server keeps undoing placed blocks, for example in a protected area.");
+	public final Num ghostCount = Num.one("ghostBlockCount", "Ghost block count", 3, 1, 20, 1,
+		"How many undone blocks in a row pause the build.");
+	public final Num aimSpeed = Num.range("aimSpeed", "Aim speed (degrees/tick)", 12, 24, 2, 90, 1,
+		"How fast the camera turns.");
+	public final Bool varyAim = new Bool("varyAimSpeed", "Vary aim speed", true,
+		"Turn slowly at the start and end of each turn and faster in the middle.");
+	public final Bool smoothCamera = new Bool("interpolationCamera", "Interpolation camera", true,
+		"Turn the camera on every frame instead of 20 times a second.");
+	public final Num planTime = Num.one("planTimeMs", "Plan time (ms)", 8, 1, 50, 1,
+		"Planning time per tick. Low values keep more FPS, high values plan faster.");
+	public final Num inputStop = Num.one("inputStopSeconds", "Input stop (s)", 1, 0, 2, 0.1,
+		"It waits while you hold a key. This is the extra wait after you let go.");
+	public final Num openWait = Num.range("openInventoryMs", "Open inv. wait (ms)", 150, 250, 0, 1000, 10,
+		"Wait after the inventory opens, before the first click.");
+	public final Num inventorySpeed = Num.range("inventorySpeedMs", "Inventory speed (ms)", 200, 350, 0, 1000, 10,
+		"Wait between clicks in the inventory.");
+	public final Bool clickSwaps = new Bool("clickSwaps", "Click swaps", true,
+		"Move stacks with left clicks. When off, it uses the hotbar number keys.");
+	public final Num hotbarDelay = Num.range("hotbarDelayMs", "Hotbar delay (ms)", 100, 200, 0, 1000, 10,
+		"Wait when changing hotbar slot: half before the change and half after.");
+	public final Num eagleLead = Num.range("eagleLeadMs", "Eagle lead (ms)", 200, 400, 0, 500, 10,
+		"How early to crouch when walking towards an edge.");
+	public final Bool offhandTotem = new Bool("offhandTotem", "Offhand totem", false,
+		"Keep a totem of undying in your off hand when you have one.");
+
+	public final List<Setting> all = List.of(mode, startLayer, teamwork, alwaysShift, holdAim, facingSpeed, placeDelay, breaks, blockCount,
+		breakMinutes, ghostStop, ghostCount, aimSpeed, varyAim, smoothCamera, planTime, inputStop, openWait, inventorySpeed, clickSwaps,
+		hotbarDelay, eagleLead, offhandTotem);
+	/** Servers where the player confirmed that automatic building is allowed. */
+	public final Set<String> allowedServers = new TreeSet<>();
+
+	private final Path file;
+
+	public Config(Path file) {
+		this.file = file;
+	}
+
+	/** A broken value keeps its default. A file that is not JSON is set aside, so a save cannot destroy it. */
+	public void load() {
+		if (!Files.exists(file)) {
+			return;
+		}
+		JsonObject json;
+		try {
+			json = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+		} catch (IOException | RuntimeException e) {
+			AutoBuild.LOG.error("Cannot read {}. Using the default settings.", file, e);
+			try {
+				Files.move(file, file.resolveSibling(file.getFileName() + ".broken"), StandardCopyOption.REPLACE_EXISTING);
+			} catch (IOException moveError) {
+				AutoBuild.LOG.error("Cannot set {} aside", file, moveError);
+			}
+			return;
+		}
+		for (Setting setting : all) {
+			JsonElement value = json.get(setting.key);
+			if (value != null) {
+				try {
+					setting.load(value);
+				} catch (RuntimeException e) {
+					setting.reset();
+					AutoBuild.LOG.warn("Bad value for {} in {}. Using {}.", setting.key, file, setting.text());
+				}
+			}
+		}
+		if (json.get("allowedServers") instanceof JsonArray servers) {
+			for (JsonElement server : servers) {
+				if (server.isJsonPrimitive()) {
+					allowedServers.add(server.getAsString());
+				}
+			}
+		}
+	}
+
+	public void save() {
+		JsonObject json = new JsonObject();
+		all.forEach(setting -> json.add(setting.key, setting.save()));
+		json.add("allowedServers", GSON.toJsonTree(allowedServers));
+		try {
+			Files.createDirectories(file.getParent());
+			Path temp = file.resolveSibling(file.getFileName() + ".tmp");
+			Files.writeString(temp, GSON.toJson(json));
+			Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
+		} catch (IOException e) {
+			AutoBuild.LOG.error("Cannot save {}", file, e);
+		}
+	}
+}

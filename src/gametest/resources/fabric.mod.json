@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "autobuild-test",
+  "version": "1.0.0",
+  "name": "AutoBuild tests",
+  "environment": "*",
+  "entrypoints": {
+    "fabric-client-gametest": ["dev.autobuild.test.BuildTest"]
+  },
+  "depends": {
+    "autobuild": "*",
+    "fabric-api": "*"
+  }
+}

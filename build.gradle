@@ -1,0 +1,58 @@
+plugins {
+	id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
+}
+
+repositories {
+	maven {
+		name = 'MaLiLib and Litematica'
+		url = 'https://masa.dy.fi/maven/sakura-ryoko'
+		content { includeGroupByRegex 'fi\\.dy\\.masa.*' }
+	}
+}
+
+loom {
+	accessWidenerPath = file('src/main/resources/autobuild.accesswidener')
+}
+
+// gradlew runClientGameTest starts a real client and builds with a real Litematica placement.
+fabricApi {
+	configureTests {
+		createSourceSet = true
+		modId = 'autobuild-test'
+		enableGameTests = false
+		enableClientGameTests = true
+	}
+}
+
+dependencies {
+	minecraft "com.mojang:minecraft:${minecraft_version}"
+	mappings loom.officialMojangMappings()
+	modImplementation "net.fabricmc:fabric-loader:${loader_version}"
+	modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+	modImplementation("fi.dy.masa.malilib:malilib-fabric-${minecraft_version}:${malilib_version}") { transitive = false }
+	modImplementation("fi.dy.masa.litematica:litematica-fabric-${minecraft_version}:${litematica_version}") { transitive = false }
+
+	testImplementation "net.fabricmc:fabric-loader-junit:${loader_version}"
+}
+
+processResources {
+	def version = project.version
+	inputs.property 'version', version
+	filesMatching('fabric.mod.json') { expand version: version }
+}
+
+test {
+	useJUnitPlatform()
+}
+
+tasks.withType(JavaCompile).configureEach {
+	options.release = 21
+}
+
+java {
+	withSourcesJar()
+}
+
+jar {
+	from 'LICENSE'
+}

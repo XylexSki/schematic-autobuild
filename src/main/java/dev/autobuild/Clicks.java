@@ -52,8 +52,11 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  * the facing: every spot the player can really see is tried with the rotation it needs, and the game says what it would place.
  */
 public final class Clicks {
-	/** Look at point and click. With jump set, look along it from the start, jump, and click in the air to build below yourself. */
-	public record Click(Vec3 point, boolean sneak, Vec3 jump) {
+	/**
+	 * Look at point and click. With jump set, look along it from the start, jump, and click in the air to build below yourself.
+	 * With turned set, the block needs another view than the one to the point, which easy place tells the server.
+	 */
+	public record Click(Vec3 point, boolean sneak, Vec3 jump, boolean turned) {
 		/** From the eyes to the point, for a player who crouches as planned. */
 		Vec3 look(LocalPlayer player) {
 			return point.subtract(player.position().add(0, player.getEyeHeight(sneak ? Pose.CROUCHING : Pose.STANDING), 0));
@@ -65,35 +68,41 @@ public final class Clicks {
 	private static final double[] SPOTS = {0.45, 0.2, 0.8};
 	/** Clicks near an edge give a flatter angle, which some turned blocks need. */
 	private static final double[] EDGE_SPOTS = {0.45, 0.07, 0.93};
+	/** Level, down and up, as easy place turns. */
+	private static final float[] TURNED_PITCHES = {5, 55, -55};
 	/** Nobody clicks the same spot twice. Small enough to stay on the same half of the face. */
 	private static final double SCATTER = 0.04;
 
 	private Clicks() {
 	}
 
-	/** The best click for a player standing at feet, or null. */
-	public static Click find(LocalPlayer player, Cell cell, Vec3 feet, ItemStack stack, boolean preferSneak) {
+	/** The best click for a player standing at feet, or null. With mayTurn, easy place may turn the block when no own view does. */
+	public static Click find(LocalPlayer player, Cell cell, Vec3 feet, ItemStack stack, boolean preferSneak, boolean mayTurn) {
 		boolean mustStand = cell.status == Status.CLICK || player.getAbilities().flying;
-		Click click = findWith(player, cell, feet, stack, preferSneak && !mustStand);
-		return click != null || mustStand ? click : findWith(player, cell, feet, stack, !preferSneak);
+		boolean turn = mayTurn && cell.status != Status.CLICK && Fit.turnsWithView(cell.wanted);
+		Click click = findWith(player, cell, feet, stack, preferSneak && !mustStand, turn);
+		return click != null || mustStand ? click : findWith(player, cell, feet, stack, !preferSneak, turn);
 	}
 
-	private static Click findWith(LocalPlayer player, Cell cell, Vec3 feet, ItemStack stack, boolean sneak) {
+	private static Click findWith(LocalPlayer player, Cell cell, Vec3 feet, ItemStack stack, boolean sneak, boolean mayTurn) {
 		Vec3 eye = feet.add(0, player.getEyeHeight(sneak ? Pose.CROUCHING : Pose.STANDING), 0);
 		if (eye.distanceToSqr(Vec3.atCenterOf(cell.pos)) > Mth.square(player.blockInteractionRange() + 1.8) || isUnsupported(player.level(), cell)) {
 			return null;
 		}
-		Click click = findAt(player, cell, feet, eye, stack, sneak, SPOTS);
-		return click == null && Fit.hasDirection(cell.wanted) ? findAt(player, cell, feet, eye, stack, sneak, EDGE_SPOTS) : click;
+		Click click = findAt(player, cell, feet, eye, stack, sneak, SPOTS, false);
+		if (click == null && Fit.hasDirection(cell.wanted)) {
+			click = findAt(player, cell, feet, eye, stack, sneak, EDGE_SPOTS, false);
+		}
+		return click == null && mayTurn ? findAt(player, cell, feet, eye, stack, sneak, SPOTS, true) : click;
 	}
 
-	private static Click findAt(LocalPlayer player, Cell cell, Vec3 feet, Vec3 eye, ItemStack stack, boolean sneak, double[] spots) {
-		Click click = findOn(player, cell, feet, eye, stack, sneak, cell.pos, null, spots);
+	private static Click findAt(LocalPlayer player, Cell cell, Vec3 feet, Vec3 eye, ItemStack stack, boolean sneak, double[] spots, boolean turned) {
+		Click click = findOn(player, cell, feet, eye, stack, sneak, cell.pos, null, spots, turned);
 		if (click != null || cell.status == Status.CLICK) {
 			return click;
 		}
 		for (Direction side : Direction.values()) {
-			click = findOn(player, cell, feet, eye, stack, sneak, cell.pos.relative(side), side.getOpposite(), spots);
+			click = findOn(player, cell, feet, eye, stack, sneak, cell.pos.relative(side), side.getOpposite(), spots, turned);
 			if (click != null) {
 				return click;
 			}
@@ -102,7 +111,7 @@ public final class Clicks {
 	}
 
 	/** Tries spots on one block, on one face or, when face is null, on all of them. */
-	private static Click findOn(LocalPlayer player, Cell cell, Vec3 feet, Vec3 eye, ItemStack stack, boolean sneak, BlockPos target, Direction face, double[] spots) {
+	private static Click findOn(LocalPlayer player, Cell cell, Vec3 feet, Vec3 eye, ItemStack stack, boolean sneak, BlockPos target, Direction face, double[] spots, boolean turned) {
 		Level level = player.level();
 		BlockState state = level.getBlockState(target);
 		if (state.isAir() || !sneak && cell.status != Status.CLICK && opensOnClick(level, target, state)) {
@@ -116,11 +125,11 @@ public final class Clicks {
 				for (double u : spots) {
 					for (double v : spots) {
 						Vec3 point = spot(box, side, u, v).add(target.getX(), target.getY(), target.getZ());
-						if (canClick(player, cell, feet, eye, stack, sneak, target, side, point)) {
+						if (canClick(player, cell, feet, eye, stack, sneak, target, side, point, turned)) {
 							double scatterU = (player.getRandom().nextDouble() * 2 - 1) * SCATTER;
 							double scatterV = (player.getRandom().nextDouble() * 2 - 1) * SCATTER;
 							Vec3 near = spot(box, side, u + scatterU, v + scatterV).add(target.getX(), target.getY(), target.getZ());
-							return new Click(canClick(player, cell, feet, eye, stack, sneak, target, side, near) ? near : point, sneak, null);
+							return new Click(canClick(player, cell, feet, eye, stack, sneak, target, side, near, turned) ? near : point, sneak, null, turned);
 						}
 					}
 				}
@@ -129,14 +138,27 @@ public final class Clicks {
 		return null;
 	}
 
-	private static boolean canClick(LocalPlayer player, Cell cell, Vec3 feet, Vec3 eye, ItemStack stack, boolean sneak, BlockPos target, Direction side, Vec3 point) {
+	private static boolean canClick(LocalPlayer player, Cell cell, Vec3 feet, Vec3 eye, ItemStack stack, boolean sneak, BlockPos target, Direction side, Vec3 point, boolean turned) {
 		Vec3 look = point.subtract(eye);
 		if (look.dot(side.getUnitVec3()) >= 0 || look.length() > player.blockInteractionRange() - 0.05) {
 			return false;
 		}
 		BlockHitResult hit = player.level().clip(new ClipContext(eye, point.add(look.normalize().scale(0.05)), ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
 		return hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(target) && hit.getDirection() == side
-			&& gives(player, cell, feet, hit, stack, sneak, yaw(look), pitch(look));
+			&& (turned ? givesTurned(player, cell, feet, hit, stack, sneak) : gives(player, cell, feet, hit, stack, sneak, yaw(look), pitch(look)));
+	}
+
+	/** Whether any view gives the wanted block. Easy place then takes the one closest to the player's own. */
+	private static boolean givesTurned(LocalPlayer player, Cell cell, Vec3 feet, BlockHitResult hit, ItemStack stack, boolean sneak) {
+		float part = cell.wanted.hasProperty(BlockStateProperties.ROTATION_16) ? 22.5F : 90;
+		for (float pitch : TURNED_PITCHES) {
+			for (float yaw = 0; yaw < 360; yaw += part) {
+				if (gives(player, cell, feet, hit, stack, sneak, yaw + 5, pitch)) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	/** The click for the block space the player stands in, or null. */
@@ -153,7 +175,7 @@ public final class Clicks {
 				Vec3 look = new Vec3(side.getStepX() * 0.1, -1, side.getStepZ() * 0.1);
 				BlockHitResult hit = player.level().clip(new ClipContext(eye, eye.add(look.scale(4)), ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
 				if (hit.getType() == HitResult.Type.BLOCK && gives(player, cell, top, hit, stack, sneak, yaw(look), pitch(look))) {
-					return new Click(hit.getLocation(), sneak, look);
+					return new Click(hit.getLocation(), sneak, look, false);
 				}
 			}
 		}
@@ -233,7 +255,7 @@ public final class Clicks {
 	}
 
 	/** Tells the player why no click works, and what would help. */
-	public static String whyNot(Level level, Cell cell) {
+	public static String whyNot(Level level, Cell cell, boolean mayTurn) {
 		if (isUnsupported(level, cell)) {
 			return "needs a block below it, or it would fall";
 		}
@@ -254,6 +276,9 @@ public final class Clicks {
 		Direction.Axis axis = cell.wanted.getOptionalValue(BlockStateProperties.AXIS).orElse(null);
 		if (axis != null && isEmpty(level, cell.pos.relative(axis.getPositive())) && isEmpty(level, cell.pos.relative(axis.getNegative()))) {
 			return "needs a block on its " + axis.getPositive().getName() + " or " + axis.getNegative().getName() + " side to click on";
+		}
+		if (!mayTurn && Fit.turnsWithView(cell.wanted)) {
+			return "needs Easy place to face the right way. Turn it on in the menu";
 		}
 		return Fit.hasDirection(cell.wanted) ? "needs a place to stand from where it faces the right way" : "cannot be reached on foot";
 	}

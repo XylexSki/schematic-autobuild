@@ -25,6 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Random;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerContext;
@@ -148,6 +149,8 @@ public final class BuildTest implements FabricClientGameTest {
 		tests.put("layer", this::startsWhereThePlayerStands);
 		tests.put("easy", this::easyPlace);
 		tests.put("clicks", this::easyPlaceClicks);
+		tests.put("facing", this::buildsWithEasyPlace);
+		tests.put("dense", this::dense);
 		tests.put("parkour", this::parkour);
 		tests.put("water", this::swims);
 		tests.put("bridge", this::bridges);
@@ -195,6 +198,7 @@ public final class BuildTest implements FabricClientGameTest {
 				useKey(true);
 				for (HardServer.Trouble trouble : List.of(HardServer.Trouble.NONE, HardServer.Trouble.LAG, HardServer.Trouble.SLOW)) {
 					easyPlaceWith(trouble);
+					buildWith(trouble);
 				}
 				easyPlaceOnStrictServer();
 				HardServer.trouble = HardServer.Trouble.NONE;
@@ -274,6 +278,88 @@ public final class BuildTest implements FabricClientGameTest {
 		blocks.put(at(14, 0, 24), "red_bed[facing=east,part=foot]");
 		blocks.put(at(15, 0, 24), "red_bed[facing=east,part=head]");
 		buildAll("directions", blocks);
+	}
+
+	/** Blocks on flat ground that no own view turns right, such as upside-down pistons. Auto Build has easy place turn them. */
+	private void buildsWithEasyPlace() {
+		SchematicPlacement placement = place("switched off", Map.of(at(1, 0, 1), "piston[facing=down]", at(5, 0, 5), "stone"), at(nextX, GROUND, 0));
+		command("give @a piston 9");
+		command("give @a stone 9");
+		start(placement, at(nextX + 3, GROUND, 3));
+		waitFor(() -> state() == State.PAUSED, "the build without easy place pauses");
+		check(status().contains("needs Easy place") && placedOnServer(placement) == 1, "without easy place: " + status() + ", placed " + placedOnServer(placement));
+		// Turned on, the same build goes on.
+		context.runOnClient(mc -> AutoBuild.config().easyPlace.set(true));
+		context.getInput().pressKey(GLFW.GLFW_KEY_H);
+		finish("switched on");
+		compare(placement);
+
+		String[] sides = {"north", "south", "east", "west", "up", "down"};
+		Map<BlockPos, String> blocks = new LinkedHashMap<>();
+		for (int i = 0; i < 6; i++) {
+			blocks.put(at(2 * i, 0, 0), "piston[facing=" + sides[i] + "]");
+			blocks.put(at(2 * i, 0, 3), "observer[facing=" + sides[i] + "]");
+			blocks.put(at(2 * i, 0, 6), "dispenser[facing=" + sides[i] + "]");
+			// On top of something, and side by side.
+			blocks.put(at(i, 0, 9), "stone");
+			blocks.put(at(i, 1, 9), "sticky_piston[facing=" + sides[i] + "]");
+			blocks.put(at(i + 7, 0, 9), "chest[facing=north,type=single]");
+			blocks.put(at(i + 7, 1, 9), "observer[facing=" + sides[5 - i] + "]");
+		}
+		for (int i = 0; i < 4; i++) {
+			blocks.put(at(3 * i, 0, 12), "oak_stairs[facing=" + sides[i] + "]");
+			blocks.put(at(3 * i, 0, 14), "repeater[facing=" + sides[i] + ",delay=" + (i + 1) + "]");
+			blocks.put(at(3 * i, 0, 16), "white_banner[rotation=" + (4 * i + 1) + "]");
+			blocks.put(at(3 * i, 0, 18), "crafter[orientation=" + List.of("down_east", "up_north", "west_up", "south_up").get(i) + "]");
+		}
+		for (Config.Mode mode : Config.Mode.values()) {
+			fresh();
+			context.runOnClient(mc -> {
+				AutoBuild.config().easyPlace.set(true);
+				AutoBuild.config().alwaysShift.set(mode == Config.Mode.AUTO);
+				AutoBuild.config().mode.set(mode);
+			});
+			if (mode == Config.Mode.AUTO) {
+				buildAll("facing " + mode, blocks);
+				check(!context.computeOnClient(mc -> mc.options.keyShift.isDown()), "still crouches");
+				continue;
+			}
+			// The printer never walks, so only what is in reach.
+			Map<BlockPos, String> close = new LinkedHashMap<>();
+			blocks.forEach((pos, block) -> {
+				if (pos.getX() < 5 && pos.getZ() < 4) {
+					close.put(pos, block);
+				}
+			});
+			SchematicPlacement near = place("facing " + mode, close, at(nextX, GROUND, 0));
+			give(close);
+			start(near, at(nextX + 1, GROUND, 2));
+			finish("facing " + mode);
+			compare(near);
+		}
+	}
+
+	/** Side by side in every direction, as in a farm. No pistons, because the observers would set them off. */
+	private void dense() {
+		context.runOnClient(mc -> AutoBuild.config().easyPlace.set(true));
+		Random random = new Random(7);
+		String[] sides = {"north", "south", "east", "west", "up", "down"};
+		Map<BlockPos, String> blocks = new LinkedHashMap<>();
+		for (int i = 0; i < 75; i++) {
+			String block = List.of("observer", "dispenser", "dropper", "barrel").get(random.nextInt(4));
+			blocks.put(at(i % 5, i / 25, i / 5 % 5), block + "[facing=" + sides[random.nextInt(6)] + "]");
+		}
+		buildAll("dense", blocks);
+	}
+
+	/** The same on a server that makes it hard. */
+	private void buildWith(HardServer.Trouble trouble) {
+		fresh();
+		context.runOnClient(mc -> AutoBuild.config().easyPlace.set(true));
+		HardServer.trouble = trouble;
+		buildAll("builder, " + trouble, Map.of(at(0, 0, 0), "piston[facing=down]", at(3, 0, 0), "piston[facing=west]", at(0, 0, 3), "observer[facing=down]",
+			at(3, 0, 3), "observer[facing=east]", at(5, 0, 0), "stone", at(5, 0, 3), "oak_stairs[facing=north]"));
+		HardServer.trouble = HardServer.Trouble.NONE;
 	}
 
 	private void blocksWithSeveralItems() {
@@ -1580,7 +1666,13 @@ public final class BuildTest implements FabricClientGameTest {
 
 	/** In every test: the camera never stops on an axis and never turns faster than the option allows. */
 	private void watchCamera(Minecraft mc) {
-		if (mc.player == null || AutoBuild.builder().state() != State.RUNNING) {
+		if (mc.player == null) {
+			return;
+		}
+		if (AutoBuild.builder().state() != State.RUNNING) {
+			// The player's own camera.
+			lastYaw = mc.player.getYRot();
+			lastPitch = mc.player.getXRot();
 			return;
 		}
 		sprinted |= mc.player.isSprinting();

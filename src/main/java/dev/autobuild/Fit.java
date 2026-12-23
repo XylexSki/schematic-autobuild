@@ -9,6 +9,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
+import net.minecraft.world.level.block.HopperBlock;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.piston.MovingPistonBlock;
 import net.minecraft.world.level.block.MultifaceBlock;
@@ -41,6 +42,7 @@ public final class Fit {
 
 	private static final Set<String> CHOSEN = Set.of("facing", "axis", "half", "type", "face", "hinge", "rotation", "orientation",
 		"attachment", "vertical_direction", "hanging", "part");
+	private static final Set<String> VIEWED = Set.of("facing", "rotation", "orientation");
 	private static final Set<String> FACES = Set.of("up", "down", "north", "south", "east", "west");
 	private static final Set<Property<?>> COUNTS = Set.of(BlockStateProperties.LAYERS, BlockStateProperties.CANDLES, BlockStateProperties.EGGS,
 		BlockStateProperties.PICKLES, BlockStateProperties.FLOWER_AMOUNT, BlockStateProperties.SEGMENT_AMOUNT);
@@ -63,6 +65,11 @@ public final class Fit {
 	/** True when the direction the player looks in, or the spot they click, changes the result. */
 	public static boolean hasDirection(BlockState state) {
 		return state.getProperties().stream().anyMatch(property -> CHOSEN.contains(property.getName())) || growsByFace(state.getBlock());
+	}
+
+	/** True when the view can change the result, so that easy place can help. Hoppers only follow the clicked face. */
+	static boolean turnsWithView(BlockState state) {
+		return !(state.getBlock() instanceof HopperBlock) && state.getProperties().stream().anyMatch(property -> VIEWED.contains(property.getName()));
 	}
 
 	public static Status status(BlockState now, BlockState wanted) {

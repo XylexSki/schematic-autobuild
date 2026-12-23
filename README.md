@@ -2,7 +2,7 @@
 
 A client-side Fabric mod for Minecraft **1.21.11**. It builds the Litematica schematic you are standing in: it walks, aims, picks the item and clicks, like a player would.
 
-> **Only use it in single player, or on servers whose rules clearly allow automatic building.** On a server the mod asks you to confirm this before the first build. It does not hide itself. Auto and Printer only send what a normal player would and have no anti-cheat bypasses. [Easy place](#easy-place) is different: to turn a block, it follows the "block facing bypass" of the Pawly client, which tells the server another view than the one on your screen. The smooth movement is there to look natural, not to get past a server's checks. Buying and homes are automation too: check the rules for them as well.
+> **Only use it in single player, or on servers whose rules clearly allow automatic building.** On a server the mod asks you to confirm this before the first build. It does not hide itself. Auto and Printer only send what a normal player would and have no anti-cheat bypasses, unless you turn on [Easy place](#easy-place). To turn a block, that follows the "block facing bypass" of the Pawly client, which tells the server another view than the one on your screen. The smooth movement is there to look natural, not to get past a server's checks. Buying and homes are automation too: check the rules for them as well.
 
 ## Install
 
@@ -14,7 +14,7 @@ You need Java 21 and these mods for 1.21.11 in your `mods` folder:
 | Fabric API | 0.141.7+1.21.11 | Keys, HUD, tick events |
 | Litematica | 0.26.17 | Loads schematics and shows them in the world |
 | MaLiLib | 0.27.21 | Litematica needs it |
-| `autobuild-1.7.0.jar` | | This mod |
+| `autobuild-1.8.0.jar` | | This mod |
 
 The server needs nothing.
 
@@ -48,7 +48,11 @@ It swims across water. If it falls or gets pushed, it looks for a new way from t
 
 ### Easy place
 
-One switch in the menu (`B`), off until you turn it on. While no build is running, your own clicks then follow the schematic. Click where the block belongs, as you always do:
+One switch in the menu (`B`), off until you turn it on.
+
+**In a build,** Auto and Printer then also place the blocks that they cannot face themselves, such as an upside-down piston on the ground. When the normal view already turns a block right, they click it the normal way. With the switch off, these blocks are left out and the message at the end says so.
+
+**While no build is running,** your own clicks follow the schematic. Click where the block belongs, as you always do:
 
 - **Right item:** it takes the item from your inventory at once, without opening it. If the item is not in your hotbar, stand still for the click.
 - **Right direction:** pistons, observers, dispensers, stairs, repeaters, signs and all others turn the way the schematic has them, wherever you look. Your camera stays still. Hoppers go where you click them.
@@ -113,6 +117,7 @@ Both change the game's own settings only while a build runs, and put them back a
 | Missing 12 Oak Planks | Get the items. It goes on by itself |
 | ... has no block next to it to click on | Place any block next to it and press `H`, or choose a Support block |
 | ... needs a supporting block first | A torch needs a wall, a lantern needs a ceiling, sand needs a floor |
+| ... needs Easy place to face the right way | Turn on [Easy place](#easy-place) in the menu and press `H`, or give it a place to stand as in the next section |
 | ... needs a place to stand from where it faces the right way | See the next section. Build a step or a platform, then press `H` |
 | ... needs a block on its east or west side to click on | A sideways log copies the face it is placed on. Put a block there first |
 | ... needs a block beside or above it, because it hangs from the top | Same for upside-down stairs, top slabs and top trapdoors |
@@ -139,7 +144,7 @@ Both change the game's own settings only while a build runs, and put them back a
 
 The mod does not guess from your yaw. For every block it tries the spots you can really see and click, turns the player to that spot in a simulation, and asks Minecraft's own placement code what would come out. It only clicks when the answer matches the schematic. Right before the click it checks again with the real crosshair. Afterwards it checks what the server kept.
 
-So in Auto and Printer mode some blocks need a certain place to stand:
+With [Easy place](#easy-place) on, the first three kinds below are turned from any spot that can click them. Without it, some blocks need a certain place to stand:
 
 - **Piston, dispenser, barrel facing up:** you look down at it. Facing down: you must stand below and look up.
 - **Observer:** the other way round. Its face points where you look.

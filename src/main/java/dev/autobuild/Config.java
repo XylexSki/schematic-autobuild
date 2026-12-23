@@ -75,9 +75,9 @@ public final class Config {
 	public final Choice<Mode> mode = new Choice<>("buildMode", "Build mode", Mode.AUTO,
 		"Auto walks and builds upward from the layer you stand on. Printer never walks: you move, it aims and builds what is in reach.");
 	public final Bool easyPlace = new Bool("easyPlace", "Easy place", false,
-		"While no build is running, your own clicks follow the schematic: it takes the right item, turns pistons, observers and other blocks the right way, and"
-			+ " refuses blocks that do not belong there. For a turned block you stand still for a moment, and the server is told another view than your camera's."
-			+ " An anti-cheat may notice that.");
+		"Turns pistons, observers and other blocks the right way, wherever you look. Auto Build uses it for blocks that it cannot face itself. While no build is"
+			+ " running, your own clicks also take the right item and refuse blocks that do not belong there. For a turned block the player stands still for a moment,"
+			+ " and the server is told another view than your camera's. An anti-cheat may notice that.");
 	public final Bool teamwork = new Bool("teamwork", "Teamwork", false,
 		"Split each layer like a pizza between you and the players close to the build. You do your slice first, then help with the rest.");
 	public final Bool alwaysShift = new Bool("alwaysShift", "Always shift", true,

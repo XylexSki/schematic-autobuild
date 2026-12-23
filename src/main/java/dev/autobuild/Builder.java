@@ -101,6 +101,8 @@ public final class Builder {
 	private boolean trip;
 	private Targets targets;
 	private Target job;
+	/** The last job that easy place took over. */
+	private Target turned;
 	/** The layer that has no spot on top of it. */
 	private Layer noClimb;
 	private int jobEnds;
@@ -176,6 +178,7 @@ public final class Builder {
 		supplier.reset();
 		homes.reset();
 		menus.closeAll();
+		easyPlace.stop();
 		state = State.RUNNING;
 		say("Planning", false);
 	}
@@ -209,6 +212,7 @@ public final class Builder {
 
 	public void resume() {
 		if (state == State.PAUSED) {
+			easyPlace.stop();
 			state = State.RUNNING;
 			undone = 0;
 			retryAt = 0;
@@ -239,6 +243,7 @@ public final class Builder {
 	}
 
 	private void letGo() {
+		easyPlace.cancel();
 		keys.release();
 		aim.stop();
 		walker.stop();
@@ -371,7 +376,7 @@ public final class Builder {
 		if (mc.isPaused()) {
 			return;
 		}
-		if (state == State.RUNNING || mc.player == null) {
+		if (mc.player == null) {
 			easyPlace.stop();
 		} else {
 			easyPlace.tick(mc.player);
@@ -560,6 +565,7 @@ public final class Builder {
 	}
 
 	private boolean hold(String message) {
+		easyPlace.cancel();
 		keys.release();
 		aim.stop();
 		walker.stop();
@@ -576,6 +582,9 @@ public final class Builder {
 		Sample now = player.onGround() ? new Sample(player.position(), player.getEyeY(), player.getLastSentInput().shift()) : null;
 		boolean still = now != null && now.equals(steady);
 		steady = now;
+		if (easyPlace.isBusy()) {
+			return;
+		}
 		if (stock.tick()) {
 			return;
 		}
@@ -813,7 +822,7 @@ public final class Builder {
 		Cell cell = job.cell();
 		Click click = job.click();
 		plan.refresh(cell);
-		if (!cell.isOpen() || tick > jobEnds) {
+		if (!cell.isOpen() || tick > jobEnds || job == turned) {
 			miss();
 			return;
 		}
@@ -823,7 +832,7 @@ public final class Builder {
 			}
 			return;
 		}
-		boolean exact = isFacing(cell);
+		boolean exact = isFacing(cell) && !click.turned();
 		if (!exact && tick < viewUntil) {
 			return;
 		}
@@ -843,7 +852,13 @@ public final class Builder {
 			return;
 		}
 		if (aim.at(player, click, exact ? config.facingSpeed.lo() : 1, holdTicks) && steady && tick >= clickAt) {
-			click(player, cell, click.sneak());
+			if (click.turned()) {
+				BlockState before = level.getBlockState(cell.pos);
+				turned = job;
+				easyPlace.place(player, cell, click, () -> clicked(player, cell, before, false));
+			} else {
+				click(player, cell, click.sneak());
+			}
 		}
 	}
 
@@ -888,11 +903,16 @@ public final class Builder {
 			}
 			return;
 		}
+		clicked(player, cell, before, isFacing(cell));
+	}
+
+	/** The click is on its way. With facing, the camera turned the block. */
+	private void clicked(LocalPlayer player, Cell cell, BlockState before, boolean facing) {
 		PlayerInfo info = player.connection.getPlayerInfo(player.getUUID());
 		int due = tick + SETTLE_TICKS + Math.min(40, info == null ? 0 : ticks(info.getLatency()));
 		placed.add(new Placed(cell, before, due));
 		clickAt = tick + (int) Math.round(config.placeDelay.sample(random));
-		if (config.holdAim.get() && isFacing(cell)) {
+		if (config.holdAim.get() && facing) {
 			viewUntil = tick + ticks(config.holdAimTime.lo());
 		}
 		drop(due - tick + 1);

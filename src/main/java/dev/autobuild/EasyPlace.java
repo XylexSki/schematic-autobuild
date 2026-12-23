@@ -1,6 +1,7 @@
 package dev.autobuild;
 
 import dev.autobuild.Clicks.Click;
+import dev.autobuild.Config.Mode;
 import dev.autobuild.Fit.Status;
 import dev.autobuild.Plan.Cell;
 import fi.dy.masa.litematica.config.Configs;
@@ -80,6 +81,8 @@ final class EasyPlace {
 		int sequence;
 		int settings;
 		int ticks;
+		/** Of the builder, which checks the block itself. Null for the player's own clicks. */
+		Runnable clicked;
 
 		Job(Cell cell, Item item, BlockHitResult hit) {
 			this.cell = cell;
@@ -127,9 +130,16 @@ final class EasyPlace {
 
 	/** Forgets the clicks that are not made yet. */
 	void cancel() {
-		if (!jobs.isEmpty() || done != null) {
+		if (isBusy()) {
+			release(done != null ? done : jobs.getFirst());
 			jobs.clear();
 			done = null;
+		}
+	}
+
+	/** The builder stays crouched between two blocks. In the other modes the player walks on. */
+	private void release(Job last) {
+		if (last.clicked == null || config.mode.get() != Mode.AUTO) {
 			keys.release();
 		}
 	}
@@ -206,6 +216,25 @@ final class EasyPlace {
 		return true;
 	}
 
+	/** Places a block for the builder, with the item in the hand and the crosshair on point. False when no view gives the right block. */
+	boolean place(LocalPlayer player, Cell cell, Click click, Runnable clicked) {
+		Job job = new Job(cell, cell.item, hit(player, click));
+		job.sneak = click.sneak();
+		job.clicked = clicked;
+		job.view = job.hit.getType() == HitResult.Type.BLOCK ? turn(player, job) : null;
+		return job.view != null && jobs.add(job);
+	}
+
+	/** The server is still to be told something. */
+	boolean isBusy() {
+		return !jobs.isEmpty() || done != null;
+	}
+
+	private static BlockHitResult hit(LocalPlayer player, Click click) {
+		Vec3 eye = player.getEyePosition();
+		return player.level().clip(new ClipContext(eye, eye.add(click.look(player).scale(1.1)), ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+	}
+
 	private static Job setting(BlockPos pos, BlockState wanted) {
 		Cell cell = new Cell(pos, wanted);
 		cell.status = Status.CLICK;
@@ -265,19 +294,18 @@ final class EasyPlace {
 		if (current != null) {
 			keys.stand(current.sneak);
 		} else {
-			keys.release();
+			release(job);
 		}
 	}
 
 	/** Finds a spot to click on, to set a block that stands. */
 	private boolean aim(LocalPlayer player, Job job) {
-		Click click = Clicks.find(player, job.cell, player.position(), player.getMainHandItem(), false);
+		Click click = Clicks.find(player, job.cell, player.position(), player.getMainHandItem(), false, false);
 		if (click == null) {
 			hint("Click this block yourself to set it");
 			return false;
 		}
-		Vec3 eye = player.getEyePosition();
-		job.hit = player.level().clip(new ClipContext(eye, eye.add(click.look(player).scale(1.1)), ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+		job.hit = hit(player, click);
 		// A gate turns around when it is opened from its other side.
 		if (job.cell.wanted.getBlock() instanceof FenceGateBlock && job.cell.wanted.getValue(FenceGateBlock.FACING) == Direction.fromYRot(look(player, job).y).getOpposite()) {
 			job.view = new Vec2(look(player, job).x, job.cell.wanted.getValue(FenceGateBlock.FACING).toYRot() + 5);
@@ -409,7 +437,11 @@ final class EasyPlace {
 		if (job.sequence > last) {
 			AutoBuild.debug("Easy place: clicked for {}, told view {} / {}, camera {} / {}", job.cell.wanted, view.y, view.x, player.getYRot(), player.getXRot());
 			job.ticks = 0;
-			sent.add(job);
+			if (job.clicked != null) {
+				job.clicked.run();
+			} else {
+				sent.add(job);
+			}
 		}
 	}
 

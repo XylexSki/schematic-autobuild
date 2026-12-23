@@ -141,7 +141,7 @@ final class Targets {
 				continue;
 			}
 			if (!stands.hasNext()) {
-				plan.block(farCell, farCell.tries > 0 ? "could not be clicked from any spot tried" : Clicks.whyNot(player.level(), farCell));
+				plan.block(farCell, farCell.tries > 0 ? "could not be clicked from any spot tried" : Clicks.whyNot(player.level(), farCell, config.easyPlace.get()));
 				farCell = null;
 				continue;
 			}
@@ -266,7 +266,7 @@ final class Targets {
 		ItemStack held = player.getMainHandItem();
 		ItemStack stack = held.is(cell.item) ? held : new ItemStack(cell.item);
 		return cell.pos.equals(BlockPos.containing(feet)) && mayJump ? config.jump.get() ? Clicks.findBelow(player, cell, feet, stack) : null
-			: Clicks.find(player, cell, feet, stack, config.alwaysShift.get());
+			: Clicks.find(player, cell, feet, stack, config.alwaysShift.get(), config.easyPlace.get());
 	}
 
 	/** Lowest first, then the own slice, then redstone sources last, then by distance. */

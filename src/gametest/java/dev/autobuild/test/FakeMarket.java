@@ -28,6 +28,11 @@ import net.minecraft.world.phys.Vec3;
 
 /** The /ah, /order, /sell and home commands of a DonutSMP-like server, with the menus from the screenshots. */
 final class FakeMarket {
+	/** What the server shows after a purchase: the list as a new menu, nothing, or no confirm page and the same list all the time. */
+	enum After {
+		LIST, CLOSED, SAME
+	}
+
 	interface OnClick {
 		void click(ServerPlayer player, int slot, ClickType type);
 	}
@@ -42,11 +47,18 @@ final class FakeMarket {
 	/** Shown on the confirm page instead of the listed price. */
 	static volatile String confirmPrice;
 	static volatile boolean delivers = true;
+	static volatile After after = After.LIST;
+	/** After the first purchase, this many clicks on a listing do nothing, because somebody else was faster. */
+	static volatile int taken;
+	/** The slot of the chest on the Edit Order page. */
+	static volatile int chest = 13;
 	/** False for a world without the commands of a server. */
 	static volatile boolean open = true;
 	/** The page behind the closed one opens this many ticks later. */
 	private static final int LAG = 6;
 	private static final List<Runnable> LATER = new ArrayList<>();
+	/** The server closes a menu itself when it opens the next one. */
+	private static boolean replacing;
 	private static int due;
 
 	private FakeMarket() {
@@ -60,6 +72,9 @@ final class FakeMarket {
 		mainHomeWorks = true;
 		confirmPrice = null;
 		delivers = true;
+		after = After.LIST;
+		taken = 0;
+		chest = 13;
 		open = true;
 	}
 
@@ -80,7 +95,9 @@ final class FakeMarket {
 				LOG.add("/sell");
 				SimpleContainer container = new SimpleContainer(54);
 				container.setItem(53, named(Items.LIME_STAINED_GLASS_PANE, " "));
+				replacing = true;
 				c.getSource().getPlayerOrException().openMenu(new SimpleMenuProvider((id, inventory, p) -> new SellMenu(id, inventory, container), Component.literal("Sell")));
+				replacing = false;
 				return 1;
 			}));
 			for (String name : List.of("home", "sethome", "delhome")) {
@@ -122,25 +139,44 @@ final class FakeMarket {
 	private static void open(ServerPlayer player, String title, int rows, Map<Integer, ItemStack> items, OnClick onClick, Runnable onClose) {
 		SimpleContainer container = new SimpleContainer(rows * 9);
 		items.forEach(container::setItem);
+		replacing = true;
 		player.openMenu(new SimpleMenuProvider((id, inventory, p) -> new Menu(rows == 6 ? MenuType.GENERIC_9x6 : MenuType.GENERIC_9x3, id, inventory, container, rows, title, onClick, onClose),
 			Component.literal(title)));
+		replacing = false;
 	}
 
-	private static void auction(ServerPlayer player, List<ItemStack> listings) {
+	private static void auction(ServerPlayer player, List<ItemStack> all) {
+		List<ItemStack> listings = new ArrayList<>(all);
 		Map<Integer, ItemStack> items = new HashMap<>(Map.of(47, named(Items.HOPPER, "Filter"), 49, named(Items.ANVIL, "Refresh"), 53, named(Items.ARROW, "Next")));
 		for (int i = 0; i < listings.size(); i++) {
 			items.put(i, listings.get(i));
 		}
 		open(player, "Auction (Page 1)", 6, items, (p, slot, type) -> {
-			if (slot < listings.size()) {
+			if (slot < listings.size() && taken > 0 && LOG.contains("confirm")) {
+				taken--;
+				LOG.add("taken");
+			} else if (slot < listings.size()) {
 				LOG.add("listing " + slot);
 				ItemStack listing = listings.get(slot);
+				if (after == After.SAME) {
+					listings.remove(slot);
+					for (int i = 0; i <= listings.size(); i++) {
+						((ChestMenu) p.containerMenu).getContainer().setItem(i, i < listings.size() ? listings.get(i) : ItemStack.EMPTY);
+					}
+					p.getInventory().add(new ItemStack(listing.getItem(), listing.getCount()));
+					return;
+				}
 				Map<Integer, ItemStack> confirm = Map.of(11, named(Items.RED_STAINED_GLASS_PANE, "CANCEL"), 13,
 					confirmPrice == null ? listing : stack(listing.getItem(), listing.getCount(), confirmPrice), 15, named(Items.LIME_STAINED_GLASS_PANE, "CONFIRM"));
 				open(p, "Confirm Purchase", 3, confirm, (buyer, button, t) -> {
 					if (button == 15) {
 						LOG.add("confirm");
-						buyer.closeContainer();
+						if (after == After.LIST) {
+							listings.remove(listing);
+							auction(buyer, listings);
+						} else {
+							buyer.closeContainer();
+						}
 						if (delivers) {
 							buyer.getInventory().add(new ItemStack(listing.getItem(), listing.getCount()));
 						}
@@ -170,8 +206,10 @@ final class FakeMarket {
 		open(player, "Orders -> Your Orders", 6, items, (p, slot, type) -> {
 			if (slot < ORDERED.size()) {
 				ItemStack order = ORDERED.get(slot);
-				open(p, "Orders -> Edit Order", 3, Map.of(10, new ItemStack(order.getItem()), 13, named(Items.CHEST, "Collect")), (q, button, t) -> {
-					if (button == 13) {
+				// With the chest in front, the ordered item tells its state, or nobody could say which of two chests is the button.
+				ItemStack shown = chest < 10 ? stack(order.getItem(), 1, "1/1 Delivered") : new ItemStack(order.getItem());
+				open(p, "Orders -> Edit Order", 3, Map.of(10, shown, chest, named(Items.CHEST, "Collect")), (q, button, t) -> {
+					if (button == chest) {
 						collect(q, order);
 					}
 				}, () -> later(() -> orders(p)));
@@ -255,7 +293,9 @@ final class FakeMarket {
 		public void removed(Player player) {
 			super.removed(player);
 			if (!leaving) {
-				LOG.add("closed " + title);
+				if (!replacing) {
+					LOG.add("closed " + title);
+				}
 				if (onClose != null) {
 					onClose.run();
 				}

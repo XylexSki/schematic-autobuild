@@ -1,7 +1,6 @@
 package dev.autobuild.test;
 
 import com.mojang.blaze3d.platform.InputConstants;
-import dev.autobuild.Aim;
 import dev.autobuild.AutoBuild;
 import dev.autobuild.Builder;
 import dev.autobuild.Builder.State;
@@ -36,8 +35,10 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerConnection;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.minecraft.ChatFormatting;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -61,6 +62,7 @@ import net.minecraft.gizmos.CuboidGizmo;
 import net.minecraft.gizmos.LineGizmo;
 import net.minecraft.gizmos.SimpleGizmoCollector;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.TextColor;
 import net.minecraft.network.protocol.game.ServerboundClientTickEndPacket;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
@@ -72,6 +74,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
@@ -96,11 +99,15 @@ public final class BuildTest implements FabricClientGameTest {
 	private float lastYaw;
 	private float lastPitch;
 	private int turns;
+	/** Ticks in which the camera turned at all. */
+	private volatile int moves;
 	private volatile String badCamera;
 	/** Degrees in one tick. */
 	private volatile double fastest;
 	/** Commands of the player. */
 	private final List<String> sent = new CopyOnWriteArrayList<>();
+	/** What the mod wrote into the chat. */
+	private final List<Component> chat = new CopyOnWriteArrayList<>();
 	private volatile boolean sprinted;
 	private volatile double lowest;
 	private volatile BlockPos viewBlock;
@@ -125,6 +132,11 @@ public final class BuildTest implements FabricClientGameTest {
 		});
 		FakeMarket.register();
 		ClientSendMessageEvents.COMMAND.register(sent::add);
+		ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
+			if (!overlay && message.getString().startsWith("[AutoBuild]")) {
+				chat.add(message);
+			}
+		});
 		HardServer.register();
 		ClientTickEvents.END_CLIENT_TICK.register(this::watchCamera);
 		ClientTickEvents.END_CLIENT_TICK.register(this::watchView);
@@ -174,6 +186,10 @@ public final class BuildTest implements FabricClientGameTest {
 		tests.put("climb", this::climbs);
 		tests.put("sell", this::sells);
 		tests.put("trip", this::buysEverythingAtOnce);
+		tests.put("again", this::buysAgainFromTheOpenList);
+		tests.put("around", this::buysOnlyForTheBlocksAround);
+		tests.put("chests", this::findsTheChestOfAnOrder);
+		tests.put("messages", this::messagesStayOutOfTheChat);
 		tests.put("potion", this::drinksSpeed);
 		tests.put("away", this::whileThePlayerIsAway);
 		if (!only.equals("server")) {
@@ -573,7 +589,7 @@ public final class BuildTest implements FabricClientGameTest {
 		check(!context.computeOnClient(mc -> mc.options.keyShift.isDown() || mc.options.keyUp.isDown()), "keys stay pressed after a cancel");
 	}
 
-	/** With big text, where the line did not fit beside the hotbar. */
+	/** With big text, in the bottom left corner. */
 	private void oneLineStatus() {
 		context.getInput().resizeWindow(1920, 1080);
 		context.runOnClient(mc -> {
@@ -822,7 +838,7 @@ public final class BuildTest implements FabricClientGameTest {
 			start(placement, at(nextX + 1, GROUND, 1));
 			finish(search);
 			compare(placement);
-			check(FakeMarket.LOG.equals(List.of("/ah " + search, "listing 0", "confirm")), "bought like this: " + FakeMarket.LOG);
+			check(FakeMarket.LOG.equals(List.of("/ah " + search, "listing 0", "confirm", "closed Auction (Page 1)")), "bought like this: " + FakeMarket.LOG);
 			int left = context.computeOnClient(mc -> mc.player.getInventory().countItem(food.item));
 			int full = server.computeOnServer(s -> s.getPlayerList().getPlayers().getFirst().getFoodData().getFoodLevel());
 			check(left == 63 && full >= 16, search + ": " + left + " left, food level " + full);
@@ -1089,7 +1105,7 @@ public final class BuildTest implements FabricClientGameTest {
 		}
 	}
 
-	/** With the slowest camera, a row of turned blocks is still quick, and a row of others is not. */
+	/** With the slowest camera, it still looks at each turned block at once. For others it turns slowly. */
 	private void flicksToTurnedBlocks() {
 		for (String block : List.of("piston", "stone")) {
 			fresh();
@@ -1109,15 +1125,17 @@ public final class BuildTest implements FabricClientGameTest {
 			start(placement, at(nextX + 2, GROUND, 2));
 			int ticks = 0;
 			int blank = 0;
+			int before = moves;
 			while (state() == State.RUNNING && ticks < 2000) {
 				blank += blocks() > 0 && blocks() < 7 && drawn().count() == 0 ? 1 : 0;
 				context.waitTick();
 				ticks++;
 			}
 			compare(placement);
-			System.out.println("CHECKED flick: 8 " + block + " in " + ticks + " ticks, fastest turn " + fastest + " degrees in a tick, no outline in " + blank);
+			System.out.println("CHECKED flick: 8 " + block + " in " + ticks + " ticks, " + (moves - before) + " of them with a turn, fastest " + fastest
+				+ " degrees in a tick, no outline in " + blank);
 			check(blank == 0, "the outline blinks: " + blank + " ticks without it");
-			check(block.equals("stone") ? fastest <= 5 : fastest > 45 && ticks < 8 * 16, block + " took " + ticks + " ticks, fastest turn " + fastest);
+			check(block.equals("stone") ? fastest <= 5 : moves - before <= 8 && ticks < 8 * 16, block + " took " + ticks + " ticks, fastest turn " + fastest);
 		}
 	}
 
@@ -1701,7 +1719,8 @@ public final class BuildTest implements FabricClientGameTest {
 		});
 		finish("sell");
 		compare(placement);
-		check(FakeMarket.LOG.equals(List.of("/sell", "sold {minecraft:bucket=176, minecraft:cobblestone=704, minecraft:stone=2}", "/ah glass stack", "listing 0", "confirm")), "went like this: " + FakeMarket.LOG);
+		check(FakeMarket.LOG.equals(List.of("/sell", "sold {minecraft:bucket=176, minecraft:cobblestone=704, minecraft:stone=2}", "/ah glass stack", "listing 0", "confirm",
+			"closed Auction (Page 1)")), "went like this: " + FakeMarket.LOG);
 		for (String item : kept.subList(1, kept.size())) {
 			String name = item.replaceFirst("[\\[ ].*", "");
 			int many = item.contains(" ") ? Integer.parseInt(item.substring(item.lastIndexOf(' ') + 1)) : 1;
@@ -1725,7 +1744,150 @@ public final class BuildTest implements FabricClientGameTest {
 		check(blocks() == 0, "it built " + blocks() + " blocks between two purchases");
 		finish("trip");
 		compare(placement);
-		check(FakeMarket.LOG.size() == 9 && count("bricks") == 63, "went like this: " + FakeMarket.LOG);
+		check(FakeMarket.LOG.equals(List.of("/ah glass stack", "listing 0", "confirm", "/ah bricks stack", "listing 1", "confirm", "/ah stone stack", "listing 0", "confirm",
+			"closed Auction (Page 1)")) && count("bricks") == 63, "went like this: " + FakeMarket.LOG);
+	}
+
+	/** Three purchases of the same item. It searches again only when the server closed the list or somebody else was faster. */
+	private void buysAgainFromTheOpenList() {
+		Map<BlockPos, String> blocks = new LinkedHashMap<>();
+		for (int i = 0; i < 40; i++) {
+			blocks.put(at(i % 7, 0, i / 7), "glass");
+		}
+		List<String> first = List.of("/ah glass stack", "listing 0", "confirm");
+		for (String way : List.of("list", "closed", "same", "taken")) {
+			fresh();
+			// The third one is too dear next to the first one, also when that is sold.
+			FakeMarket.LISTINGS.put("glass stack", List.of(FakeMarket.stack(Items.GLASS, 16, "$ 1K"), FakeMarket.stack(Items.GLASS, 16, "$ 1.5K"),
+				FakeMarket.stack(Items.GLASS, 16, "$ 2.5K"), FakeMarket.stack(Items.GLASS, 16, "$ 1.9K")));
+			FakeMarket.after = way.equals("closed") ? FakeMarket.After.CLOSED : way.equals("same") ? FakeMarket.After.SAME : FakeMarket.After.LIST;
+			FakeMarket.taken = way.equals("taken") ? 1 : 0;
+			SchematicPlacement placement = place("again " + way, blocks, at(nextX, GROUND, 0));
+			context.runOnClient(mc -> {
+				AutoBuild.config().supplies.set(Config.Supplies.DONUT);
+				AutoBuild.config().useOrders.set(false);
+			});
+			start(placement, at(nextX + 3, GROUND, 2));
+			waitFor(() -> count("glass") == 48, "three purchases, " + way);
+			finish(placement.getName());
+			compare(placement);
+			List<String> wanted = new ArrayList<>(way.equals("same") ? List.of("/ah glass stack", "listing 0", "listing 0", "listing 1") : first);
+			if (way.equals("closed")) {
+				wanted.addAll(first);
+				wanted.addAll(first);
+			} else {
+				wanted.addAll(way.equals("list") ? List.of("listing 0", "confirm", "listing 1", "confirm")
+					: way.equals("taken") ? List.of("taken", "/ah glass stack", "listing 0", "confirm", "listing 0", "confirm") : List.of());
+				wanted.add("closed Auction (Page 1)");
+			}
+			check(FakeMarket.LOG.equals(wanted), way + " went like this: " + FakeMarket.LOG);
+		}
+	}
+
+	/** Not for the other end of the layer, and not for the next layer, before it gets there. */
+	private void buysOnlyForTheBlocksAround() {
+		Map<BlockPos, String> blocks = Map.of(at(0, 0, 0), "glass", at(3, 0, 0), "glass", at(30, 0, 0), "bricks", at(0, 1, 0), "stone", at(0, 0, 3), "air");
+		for (Map.Entry<String, Item> item : Map.of("glass", Items.GLASS, "bricks", Items.BRICKS, "stone", Items.STONE).entrySet()) {
+			FakeMarket.LISTINGS.put(item.getKey() + " stack", List.of(FakeMarket.stack(item.getValue(), 64, "$ 1K")));
+		}
+		SchematicPlacement placement = place("around", blocks, at(nextX, GROUND, 0));
+		context.runOnClient(mc -> {
+			AutoBuild.config().supplies.set(Config.Supplies.DONUT);
+			AutoBuild.config().useOrders.set(false);
+		});
+		start(placement, at(nextX + 1, GROUND, 1));
+		List<String> wanted = new ArrayList<>();
+		int built = 0;
+		for (String item : List.of("glass", "bricks", "stone")) {
+			waitFor(() -> FakeMarket.LOG.contains("/ah " + item + " stack"), "goes to buy " + item);
+			check(blocks() == built, item + " with " + blocks() + " blocks built");
+			built += item.equals("glass") ? 2 : 1;
+			wanted.addAll(List.of("/ah " + item + " stack", "listing 0", "confirm", "closed Auction (Page 1)"));
+		}
+		finish("around");
+		compare(placement);
+		check(FakeMarket.LOG.equals(wanted), "went like this: " + FakeMarket.LOG);
+
+		// Only as much as the near ones need, too.
+		fresh();
+		Map<BlockPos, String> row = new LinkedHashMap<>(Map.of(at(0, 0, 0), "glass"));
+		for (int i = 0; i < 70; i++) {
+			row.put(at(25 + i % 10, 0, i / 10), "glass");
+		}
+		server.runOnServer(s -> s.getPlayerList().op(s.getPlayerList().getPlayers().getFirst().nameAndId()));
+		context.runOnClient(mc -> AutoBuild.config().supplies.set(Config.Supplies.GIVE));
+		start(place("amount", row, at(nextX, GROUND, 0)), at(nextX + 1, GROUND, 1));
+		waitFor(() -> blocks() > 0, "first block");
+		check(sent.equals(List.of("give @s minecraft:glass 64")), "sent " + sent);
+		context.runOnClient(mc -> AutoBuild.builder().cancel("Enough"));
+	}
+
+	/** The button is wherever the chest is, also when chests were ordered. */
+	private void findsTheChestOfAnOrder() {
+		for (int slot : new int[] {4, 24, 13}) {
+			fresh();
+			FakeMarket.chest = slot;
+			FakeMarket.ORDERED.add(new ItemStack(Items.CHEST, 8));
+			SchematicPlacement placement = place("chest in slot " + slot, Map.of(at(0, 0, 0), "chest[facing=north,type=single]", at(3, 0, 3), "air"), at(nextX, GROUND, 0));
+			context.runOnClient(mc -> {
+				AutoBuild.config().supplies.set(Config.Supplies.DONUT);
+				AutoBuild.config().easyPlace.set(true);
+			});
+			start(placement, at(nextX + 1, GROUND, 1));
+			finish(placement.getName());
+			compare(placement);
+			check(FakeMarket.LOG.equals(List.of("/order", "collect", "closed Orders -> Collect Items")), "slot " + slot + " went like this: " + FakeMarket.LOG);
+		}
+	}
+
+	/** Messages show above the status. Only what is wider than the screen goes to chat, in red. */
+	private void messagesStayOutOfTheChat() {
+		Map<BlockPos, String> blocks = Map.of(at(0, 0, 0), "stone", at(3, 0, 3), "stone");
+		FakeMarket.LISTINGS.put("stone stack", List.of(FakeMarket.stack(Items.STONE, 64, "$ 31.2K")));
+		context.getInput().resizeWindow(1280, 720);
+		draw(false);
+		SchematicPlacement placement = place("messages", blocks, at(nextX, GROUND, 0));
+		context.runOnClient(mc -> {
+			AutoBuild.config().supplies.set(Config.Supplies.DONUT);
+			AutoBuild.config().useOrders.set(false);
+		});
+		start(placement, at(nextX + 1, GROUND, 1));
+		waitFor(() -> news().equals("Auto Build started: messages, from layer 1 of 1"), "start message");
+		waitFor(() -> news().equals("Bought 64 Stone for $31.2K"), "purchase message");
+		command("say The chat has to stay above the lines of AutoBuild, or nobody can read it");
+		chat.clear();
+		waitFor(() -> blocks() > 0, "first block");
+		draw(true);
+		context.waitTicks(2);
+		context.takeScreenshot("messages");
+		draw(false);
+		finish("messages");
+		compare(placement);
+		check(chat.isEmpty(), "in the chat: " + chat);
+
+		fresh();
+		context.runOnClient(mc -> {
+			AutoBuild.config().supplies.set(Config.Supplies.DONUT);
+			AutoBuild.config().useOrders.set(false);
+		});
+		start(place("nothing", Map.of(at(0, 0, 0), "bricks", at(3, 0, 3), "air"), at(nextX, GROUND, 0)), at(nextX + 1, GROUND, 1));
+		waitFor(() -> news().equals("Could not get Bricks: none for sale"), "failure message");
+		check(chat.isEmpty(), "in the chat: " + chat);
+		context.runOnClient(mc -> AutoBuild.builder().cancel("Cancelled"));
+
+		place("on top", blocks, at(nextX, GROUND, 0));
+		context.getInput().pressKey(GLFW.GLFW_KEY_H);
+		waitFor(() -> status().equals("Auto Build failed: " + Builder.OVERLAP), "overlap message");
+		draw(true);
+		context.waitTicks(2);
+		context.takeScreenshot("messages-long");
+		check(chat.size() == 1 && chat.getFirst().getString().equals("[AutoBuild] Auto Build failed: " + Builder.OVERLAP)
+			&& chat.getFirst().getSiblings().getFirst().getStyle().getColor().equals(TextColor.fromLegacyFormat(ChatFormatting.RED)), "in the chat: " + chat);
+		context.getInput().resizeWindow(320, 240);
+	}
+
+	private String news() {
+		return context.computeOnClient(mc -> AutoBuild.builder().news());
 	}
 
 	private void drinksSpeed() {
@@ -1887,11 +2049,15 @@ public final class BuildTest implements FabricClientGameTest {
 			boolean onAxis = Math.abs(yaw - Math.round(yaw / 90) * 90F) < 0.01;
 			double step = Math.abs(Mth.wrapDegrees(yaw - lastYaw));
 			fastest = Math.max(fastest, step);
-			if (onAxis || step > Math.max(AutoBuild.config().aimSpeed.hi(), Aim.FLICK * AutoBuild.config().facingSpeed.hi()) + 1) {
+			// Blocks with a direction get the camera at once.
+			Plan plan = AutoBuild.builder().plan();
+			boolean flicks = plan != null && plan.cells.stream().anyMatch(cell -> Fit.hasDirection(cell.wanted));
+			if (onAxis || !flicks && step > AutoBuild.config().aimSpeed.hi() + 1) {
 				badCamera = "yaw went from " + lastYaw + " to " + yaw;
 			}
 			turns++;
 		}
+		moves += yaw != lastYaw || pitch != lastPitch ? 1 : 0;
 		if (pitch != lastPitch && Math.abs(pitch) > 89.9) {
 			badCamera = "pitch " + pitch;
 		}
@@ -1935,6 +2101,7 @@ public final class BuildTest implements FabricClientGameTest {
 		fastest = 0;
 		FakeMarket.reset();
 		sent.clear();
+		chat.clear();
 		hunger(20);
 		removePlacements();
 		context.runOnClient(mc -> {

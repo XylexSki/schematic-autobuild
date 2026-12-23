@@ -14,7 +14,7 @@ You need Java 21 and these mods for 1.21.11 in your `mods` folder:
 | Fabric API | 0.141.7+1.21.11 | Keys, HUD, tick events |
 | Litematica | 0.26.17 | Loads schematics and shows them in the world |
 | MaLiLib | 0.27.21 | Litematica needs it |
-| `autobuild-1.9.0.jar` | | This mod |
+| `autobuild-1.10.0.jar` | | This mod |
 
 The server needs nothing.
 
@@ -36,6 +36,8 @@ Change them in Options > Controls > Key Binds > AutoBuild.
 **Auto** starts on the schematic layer you stand on and builds upwards, every time you press `H`, also after a pause. Stand on the ground for the whole build, or on a finished layer to go on from there. Lower layers are left alone until you press `H` down there. Only when you resume outside the schematic, it goes on where it was. To get up with the walls it jumps and puts wall blocks below itself. Doors and gates come last. **Printer** never walks: you move, it places what is in reach on every layer.
 
 **Next block:** a white outline and a white line from your feet show the block that comes next, also through walls. The way there is red. Turn it off with Show next block. F1 hides it too.
+
+**Status:** the lines in the bottom left corner show the speed, what it is doing, this session and how many blocks are left. News, such as a purchase, shows above them for 10 seconds. Only a message that is wider than your screen goes to the chat, in red. Nobody else sees it.
 
 In both modes the mod waits while you use attack, use or, in Auto, a walking key, and while a menu is open.
 
@@ -75,7 +77,7 @@ Where you click still matters for blocks that depend on it: logs, top slabs, ups
 3. One tick after that (four for sideways pistons, observers and the like, because the server turns your head later than your view), your hotbar changes to another slot and back, and the click is sent.
 4. The server is told that you look at the clicked block again, and then your real view.
 
-It all takes about 0.2 to 0.3 seconds. The code is written anew, only the steps are Pawly's. An anti-cheat may still take the block back or flag you. In single player it does not matter.
+It all takes about 0.2 to 0.3 seconds. The code is written anew, only the steps are Pawly's. An anti-cheat may still take the block back or flag you, also because the camera turns at once. In single player it does not matter.
 
 ### Food, supplies and homes
 
@@ -87,18 +89,21 @@ All of this is **off** until you turn it on in the menu (`B`), because it spends
 | Supplies: DonutSMP or Hugo SMP | Missing blocks: first `/order` > Your Orders > Edit Order > Collect Items (Use orders), then `/ah <block> stack`, and `/ah <block>` when nobody sells whole stacks |
 | Supplies: Give commands | Missing blocks and food with `/give`, in whole stacks |
 | In single player | There is no `/ah`, `/order`, `/sell` or `/home`, so it uses `/give` and `/tp`, whatever you picked. The world needs cheats turned on |
-| Smart inventory (on) | Once it is shopping, it goes on until every missing item is there or the inventory is full, instead of coming back for each item. With Use /sell it also makes the room for that first |
+| How much it gets | Only what the unfinished blocks near you on the current layer need, up to about 10 blocks farther away than the nearest one, in whole stacks. It goes shopping as soon as it has nothing left for the blocks around you. Nothing is bought for the other end of the layer or for the next layers before it gets there |
+| Smart inventory (on) | Once it is shopping, it goes on until everything for the blocks around you is there or the inventory is full. The auction house stays open for that: it buys again from the same list, and types `/ah` again only for another item, when the list has nothing more that fits, or when the server closed it. With Use /sell it also makes the room for that first |
 | Use /sell (off) | When the inventory needs space: opens `/sell`, puts in every stack that the build does not need, such as empty buckets, and presses the lime or green glass pane, in whatever slot it is. **This cannot be undone.** It keeps tools, armor, food, potions, pearls, totems, shulker boxes, valuables, rare, named and enchanted items, everything the build still needs, and the support block |
-| Price limit, Buy limit | A listing is skipped when it costs more per item than the cheapest one on the page times the price limit, or more than the buy limit in total |
+| Price limit, Buy limit | A listing is skipped when it costs more per item than the cheapest one on the page times the price limit, or more than the buy limit in total. When it buys again from the same list, the cheapest one of the first look still counts |
 | Block family | If gray concrete is above the buy limit, it buys the first colour from `/ah concrete` that fits the limits. The build then differs from the schematic |
 | Use home, Use backup home | On each layer: `/delhome N` and `/sethome N`. **This replaces the homes with these numbers.** Give commands uses `/tp` instead |
 | Layer failsafe, Layer fall Y | When your feet are more than 2 blocks below the layer: stand still and `/home N`. The backup is next if that fails, if returning 3 times does not help, or if you suffocate |
-| Webhook | Sends the mod's chat messages to your Discord webhook, without coordinates. The address is saved as plain text in `config/autobuild.json`, so do not share that file |
+| Webhook | Sends the mod's messages to your Discord webhook, without coordinates. The address is saved as plain text in `config/autobuild.json`, so do not share that file |
 | Debug | Writes commands, menus and prices to the game log |
 
 **Names:** `/ah` always gets the game's own English item names. Resource packs with colored or changed names and other languages make no difference.
 
-**Prices** are read from the listing's lore: one line that is only a price, like `$ 31.2K` (K, M, B and T work). A listing without exactly one such line is never bought. The price is for the whole stack. If a confirm page shows a higher price, it stops. If a bought item does not arrive in 10 seconds, it does not buy that item again until you pause and resume.
+**Prices** are read from the listing's lore: one line that is only a price, like `$ 31.2K` (K, M, B and T work). A listing without exactly one such line is never bought. The price is for the whole stack. If a confirm page shows a higher price, it stops. If a bought item does not arrive in 10 seconds, it does not buy that item again until you pause and resume. If no confirm page opens on a server that had one before, somebody else was faster: nothing was paid, and it searches again.
+
+**Orders:** on the Edit Order page it presses the chest, in whatever slot it is.
 
 **Menus:** closing Collect Items closes everything. Closing Your Orders makes the server open the Orders page again, so the mod waits for that page and closes it too. Building goes on only when no menu is left. This also happens when you start or resume. Menus that you open yourself during a build are never closed: the build waits for you. The only exception is an auction or orders page within 30 seconds after the mod used one, or after start or resume.
 
@@ -132,6 +137,7 @@ Both change the game's own settings only while a build runs, and put them back a
 | Could not get ...: /give did not work | You need operator rights, or cheats in single player |
 | Could not get ...: /ah opened no auction house | This server may not have `/ah`. It tries again after 5 minutes |
 | Could not get ...: every listing is above your buy limit | Raise the buy limit, or turn on Block family |
+| Could not get ...: other players were faster | Three listings in a row were gone. It tries again after 30 seconds |
 | Could not get ...: the item did not arrive | Check what happened, then press `H` twice |
 | Your inventory is full | Make room, or turn on Use /sell. Buying needs one empty slot |
 | No home brought you back | Walk back and press `H` |
@@ -159,7 +165,7 @@ With [Easy place](#easy-place) on, the first three kinds below are turned from a
 
 In Auto mode it walks to such a place if there is one.
 
-Turns speed up, slow down and bend a little. For a block that has a direction, such as a piston, the camera flicks there in 2 or 3 ticks. Click spots, walking lines and pauses vary. The camera never stops at exactly 0, 90, 180 or 270 degrees, or straight up or down. Every click is still checked first, so this does not cost accuracy.
+Turns speed up, slow down and bend a little. For a block that has a direction, such as a piston, the camera is there at once, without any steps in between. Click spots, walking lines and pauses vary. The camera never stops at exactly 0, 90, 180 or 270 degrees, or straight up or down. Every click is still checked first, so this does not cost accuracy.
 
 ## Limits
 
@@ -179,7 +185,6 @@ Turns speed up, slow down and bend a little. For a block that has a direction, s
 
 - **Type a value:** click the number, type, press Enter. Red means it is not a number inside the limits, and then nothing changes. Hover the number to see the limits. The slider moves in bigger steps.
 - **Hidden options:** an option that belongs to a switch only shows while that switch is on.
-- **Facing speed:** how fast that flick is: 1 is up to 90 degrees per tick, 4 is up to 360.
 - **Placement stability:** a block that has a direction waits until you stood still for a whole tick, also when easy place turns it.
 - **Hold aim:** after a block with a direction, the camera stays for this long before it turns to a normal block or walks on. The game works in steps of 50 ms, so 135 ms becomes 150 ms. Off is the same as 0.
 

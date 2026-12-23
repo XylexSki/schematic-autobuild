@@ -8,6 +8,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.loader.api.FabricLoader;
@@ -49,6 +50,7 @@ public final class AutoBuild implements ClientModInitializer {
 		UseBlockCallback.EVENT.register((player, level, hand, hit) -> level.isClientSide() && hand == InteractionHand.MAIN_HAND && builder().takesClick(hit)
 			? InteractionResult.FAIL : InteractionResult.PASS);
 		WorldRenderEvents.END_EXTRACTION.register(context -> builder().frame());
+		HudElementRegistry.replaceElement(VanillaHudElements.CHAT, chat -> (graphics, delta) -> Hud.renderChat(graphics, builder(), () -> chat.render(graphics, delta)));
 		HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("autobuild", "status"), (graphics, delta) -> Hud.render(graphics, builder()));
 		ClientPlayConnectionEvents.DISCONNECT.register((listener, mc) -> mc.execute(() -> builder().cancel("Stopped: you left the world")));
 	}

@@ -9,7 +9,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import net.minecraft.ChatFormatting;
 
-/** Sends the mod's own chat messages to the player's Discord webhook. */
+/** Sends the mod's own messages to the player's Discord webhook. */
 final class Webhook {
 	private static final Duration TIMEOUT = Duration.ofSeconds(10);
 	private static HttpClient client;

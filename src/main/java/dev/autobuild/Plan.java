@@ -21,8 +21,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
-import java.util.function.Predicate;
-import java.util.function.ToIntFunction;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Vec3i;
@@ -69,6 +67,11 @@ public final class Plan {
 
 		public Layer layer() {
 			return layer;
+		}
+
+		/** Items that are still needed for it. */
+		public int need() {
+			return need;
 		}
 	}
 
@@ -309,9 +312,9 @@ public final class Plan {
 	}
 
 	/** Builds the next blocks that need this item from another block. */
-	public void swap(Item from, Block to, int count) {
-		for (Cell cell : cells) {
-			if (count > 0 && cell.item == from && cell.status == Status.EMPTY) {
+	public void swap(Item from, Block to, int count, Comparator<Cell> order) {
+		for (Cell cell : cells.stream().filter(any -> any.item == from && any.status == Status.EMPTY).sorted(order).toList()) {
+			if (count > 0) {
 				count -= cell.need;
 				needed.addTo(from, -cell.need);
 				cell.need = 0;
@@ -320,29 +323,6 @@ public final class Plan {
 				refresh(cell);
 			}
 		}
-	}
-
-	/** The first item, in building order, that these counts do not cover. Null when nothing is missing. */
-	public Item firstMissing(ToIntFunction<Item> count, Predicate<Item> mayAsk) {
-		Reference2IntOpenHashMap<Item> left = new Reference2IntOpenHashMap<>();
-		for (Layer layer : layers.values()) {
-			for (Cell cell : layer.cells) {
-				if (cell.need > 0) {
-					int rest = left.computeIfAbsent(cell.item, count) - cell.need;
-					left.put(cell.item, rest);
-					if (rest < 0 && mayAsk.test(cell.item)) {
-						return cell.item;
-					}
-				}
-			}
-		}
-		return null;
-	}
-
-	/** Inventory slots for everything that these counts do not cover. */
-	public int stacksMissing(ToIntFunction<Item> count) {
-		return needed.reference2IntEntrySet().stream()
-			.mapToInt(entry -> Math.ceilDiv(Math.max(0, entry.getIntValue() - count.applyAsInt(entry.getKey())), entry.getKey().getDefaultMaxStackSize())).sum();
 	}
 
 	/** How many of this item the build may still need, or everything while a part of it is not loaded. */

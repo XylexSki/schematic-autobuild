@@ -14,6 +14,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,6 +41,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionContents;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
@@ -78,6 +80,9 @@ public final class Builder {
 	private static final int AFK_MS = 30_000;
 	/** The outline stays this long while the next block is being picked, or it would blink after every block. */
 	private static final int NEXT_TICKS = 10;
+	/** It gets the materials for blocks this much farther away than the nearest one, in one go. That is about five stacks at most. */
+	private static final int AROUND = 10;
+	private static final int NEWS_TICKS = 200;
 	private static final int NEXT_COLOR = 0xFFFFFFFF;
 	private static final int WAY_COLOR = 0xFFFF3B3B;
 
@@ -98,14 +103,16 @@ public final class Builder {
 	private boolean problem;
 	private int tick;
 	private int hideAt;
+	/** What just happened, for the line above the status. */
+	private String news = "";
+	private boolean badNews;
+	private int newsUntil;
 	private ClientLevel level;
 	private Plan plan;
 	/** Where the build starts, counted from the origin of the placement, which the player may still move. */
 	private int startY;
 	/** The supports for this plan are already part of it. */
 	private boolean supported;
-	/** Smart inventory: goes on buying until nothing is missing or there is no room. */
-	private boolean trip;
 	private Targets targets;
 	private Target job;
 	/** The last job that easy place took over. */
@@ -146,7 +153,7 @@ public final class Builder {
 		stock = new Stock(config, random);
 		menus = new Menus(config, random);
 		Typing typing = new Typing(config, random);
-		supplier = new Supplier(config, random, menus, typing, this::tell);
+		supplier = new Supplier(config, random, menus, typing, this::tell, (from, to, count) -> plan.swap(from, Block.byItem(to), count, nearest(mc.player)));
 		homes = new Homes(config, typing);
 		easyPlace = new EasyPlace(config, keys, stock, () -> isAllowed(() -> { }));
 	}
@@ -184,6 +191,7 @@ public final class Builder {
 		retryAt = 0;
 		recent.clear();
 		eatAt = 0;
+		newsUntil = 0;
 		supplier.reset();
 		homes.reset();
 		menus.closeAll();
@@ -268,7 +276,6 @@ public final class Builder {
 		homes.stop();
 		menus.stop();
 		eating = false;
-		trip = false;
 		placed.clear();
 		job = null;
 		if (targets != null) {
@@ -334,20 +341,40 @@ public final class Builder {
 		return missing;
 	}
 
+	/** Empty when nothing happened lately. */
+	public String news() {
+		return tick < newsUntil ? news : "";
+	}
+
+	public boolean isBadNews() {
+		return badNews;
+	}
+
 	private void say(String message, boolean isProblem) {
 		if (isProblem && !message.equals(status)) {
-			tell(message, true);
+			post(message, Hud.STATUS + message);
 		}
 		status = message;
 		problem = isProblem;
 	}
 
 	private void tell(String message, boolean isProblem) {
-		Webhook.send(config.webhook.get(), message);
-		if (mc.player != null) {
-			mc.player.displayClientMessage(Component.literal("[AutoBuild] ").withStyle(ChatFormatting.GOLD)
-				.append(Component.literal(message).withStyle(isProblem ? ChatFormatting.RED : ChatFormatting.WHITE)), false);
+		if (post(message, message)) {
+			news = message;
+			badNews = isProblem;
+			newsUntil = tick + NEWS_TICKS;
 		}
+	}
+
+	/** Sends it to the webhook, and to chat only when it is too long for its line on the screen. True when the line has room for it. */
+	private boolean post(String message, String line) {
+		Webhook.send(config.webhook.get(), message);
+		boolean fits = Hud.fits(line);
+		if (!fits && mc.player != null) {
+			mc.player.displayClientMessage(Component.literal("[AutoBuild] ").withStyle(ChatFormatting.GOLD)
+				.append(Component.literal(message).withStyle(ChatFormatting.RED)), false);
+		}
+		return fits;
 	}
 
 	// ---- the tick ----
@@ -521,6 +548,10 @@ public final class Builder {
 			}
 			return;
 		}
+		if (supplier.isDone() && !(config.smartInventory.get() && Supplier.freeSlots(player) > 0
+			&& buy(player, around(player, walks(player) ? plan.lowestOpen() : null)))) {
+			supplier.close();
+		}
 		if (supplier.tick(player)) {
 			say(supplier.status(), false);
 			return;
@@ -624,7 +655,6 @@ public final class Builder {
 		walker.stop();
 		stock.cancel();
 		eating = false;
-		trip = false;
 		job = null;
 		targets.reset();
 		say(message, false);
@@ -653,12 +683,6 @@ public final class Builder {
 		}
 		if (eat(player)) {
 			return;
-		}
-		if (trip) {
-			trip = config.smartInventory.get() && Supplier.freeSlots(player) > 0 && buy(player, item -> true);
-			if (trip) {
-				return;
-			}
 		}
 		boolean auto = walks(player);
 		Layer layer = plan.lowestOpen();
@@ -726,7 +750,7 @@ public final class Builder {
 			return false;
 		}
 		if (!stock.has(player, food)) {
-			return supplier.start(player, food, 1, plan, true);
+			return supplier.start(player, food, 1, 1, plan, true);
 		}
 		return player.getFoodData().getFoodLevel() <= HUNGRY && tick >= eatAt && use(player, food, stack -> stack.is(food), "Eating");
 	}
@@ -767,33 +791,64 @@ public final class Builder {
 		}
 	}
 
-	/** True when nothing in the layer, or in the whole plan for null, can be placed with the items in the inventory. */
+	/** True when it has no items for the blocks around the player and gets some, or has none for the whole layer. Null is every layer. */
 	private boolean waitForItems(Layer layer) {
 		if (tick < retryAt) {
 			say(status.replaceFirst("Retry in \\d+s", "Retry in " + secondsTo(retryAt) + "s"), false);
 			return true;
 		}
-		List<Cell> open = (layer == null ? plan.cells : layer.cells).stream().filter(Cell::isOpen).toList();
-		if (open.isEmpty() || open.stream().anyMatch(cell -> cell.status == Status.CLICK || stock.has(mc.player, cell.item))) {
+		List<Cell> open = open(layer);
+		List<Cell> around = around(mc.player, layer);
+		if (open.isEmpty() || around.stream().anyMatch(cell -> cell.status == Status.CLICK || stock.has(mc.player, cell.item))) {
 			return false;
 		}
-		if (buy(mc.player, open.stream().map(cell -> cell.item).collect(Collectors.toSet())::contains)) {
-			trip = config.smartInventory.get();
+		if (buy(mc.player, around)) {
 			return true;
 		}
 		retryAt = tick + RETRY_TICKS;
-		String items = missing().stream().limit(3).map(stack -> stack.getCount() + " " + stack.getItemName().getString()).collect(Collectors.joining(", "));
+		String items = lack(mc.player, open).entrySet().stream().sorted(Map.Entry.<Item, Integer>comparingByValue().reversed()).limit(3)
+			.map(entry -> entry.getValue() + " " + new ItemStack(entry.getKey()).getItemName().getString()).collect(Collectors.joining(", "));
 		say("Paused: Missing " + items + (supplier.problem().isEmpty() ? "" : " | " + supplier.problem()) + " | Retry in " + secondsTo(retryAt) + "s", false);
 		return true;
 	}
 
-	/** Goes to get the missing item that the build needs first. False when there is none, or nowhere to get it. */
-	private boolean buy(LocalPlayer player, Predicate<Item> wanted) {
+	private List<Cell> open(Layer layer) {
+		return (layer == null ? plan.cells : layer.cells).stream().filter(Cell::isOpen).toList();
+	}
+
+	/** The open blocks near the player that it has or can get the items for, nearest first. So it neither walks far nor buys for later. */
+	private List<Cell> around(LocalPlayer player, Layer layer) {
+		Map<Item, Boolean> gets = new HashMap<>();
+		List<Cell> open = open(layer).stream().filter(cell -> cell.status == Status.CLICK || gets.computeIfAbsent(cell.item, item ->
+			stock.has(player, item) || config.supplies.get() != Supplies.OFF && supplier.mayAsk(item))).toList();
+		double nearest = Math.sqrt(open.stream().mapToDouble(cell -> cell.pos.distToCenterSqr(player.position())).min().orElse(0));
+		return open.stream().filter(cell -> cell.pos.closerToCenterThan(player.position(), nearest + AROUND)).sorted(nearest(player)).toList();
+	}
+
+	/** In Auto mode the lower layer comes first. */
+	private Comparator<Cell> nearest(LocalPlayer player) {
+		Comparator<Cell> nearest = Comparator.comparingDouble(cell -> cell.pos.distToCenterSqr(player.position()));
+		return walks(player) ? Comparator.comparingInt((Cell cell) -> cell.layer().y).thenComparing(nearest) : nearest;
+	}
+
+	/** What these blocks need and the inventory does not have, in their order. */
+	private static Map<Item, Integer> lack(LocalPlayer player, List<Cell> cells) {
+		Map<Item, Integer> lack = new LinkedHashMap<>();
+		cells.forEach(cell -> lack.merge(cell.item, cell.need(), Integer::sum));
+		lack.replaceAll((item, need) -> need - Stock.count(player, item));
+		lack.values().removeIf(need -> need <= 0);
+		return lack;
+	}
+
+	/** Goes to get what the first of these blocks lack. False when they lack nothing, or there is nowhere to get it. */
+	private boolean buy(LocalPlayer player, List<Cell> cells) {
 		if (config.supplies.get() == Supplies.OFF) {
 			return false;
 		}
-		Item item = plan.firstMissing(any -> Stock.count(player, any), any -> wanted.test(any) && supplier.mayAsk(any));
-		return item != null && supplier.start(player, item, plan.needed.getInt(item) - Stock.count(player, item), plan, false);
+		Map<Item, Integer> lack = lack(player, cells);
+		int slots = lack.entrySet().stream().mapToInt(entry -> Math.ceilDiv(entry.getValue(), entry.getKey().getDefaultMaxStackSize())).sum();
+		return lack.keySet().stream().filter(supplier::mayAsk).findFirst()
+			.map(item -> supplier.start(player, item, lack.get(item), slots, plan, false)).orElse(false);
 	}
 
 	private boolean addSupports() {
@@ -829,7 +884,7 @@ public final class Builder {
 			pause(rest, true);
 		} else {
 			String message = "Done. Blocks placed: " + blocks + (rest.isEmpty() ? "" : ". " + rest);
-			tell(message, false);
+			post(message, Hud.STATUS + message);
 			end(message, false);
 		}
 	}

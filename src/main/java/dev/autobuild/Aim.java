@@ -17,9 +17,6 @@ public final class Aim {
 	private static final double BRAKE = 0.7;
 	private static final double LAST_STEP = 1.5;
 	private static final double MAX_BEND = 14;
-	/** Degrees per tick of a flick, at Facing speed 1. */
-	public static final double FLICK = 90;
-	private static final double FLICK_BRAKE = 0.9;
 
 	private final Config config;
 	private final Random random;
@@ -79,7 +76,7 @@ public final class Aim {
 		return Math.hypot(Mth.wrapDegrees(goalYaw - player.getYRot()), goalPitch - player.getXRot());
 	}
 
-	/** A flick arrives in 2 or 3 ticks. For blocks with a direction. */
+	/** A flick is there at once, without a frame in between. For blocks with a direction. */
 	public void look(LocalPlayer player, float yaw, float pitch, boolean flick) {
 		yaw = offAxis(yaw);
 		pitch = Mth.clamp(pitch, -MAX_PITCH, MAX_PITCH);
@@ -93,17 +90,22 @@ public final class Aim {
 		goalYaw = yaw;
 		goalPitch = pitch;
 		active = true;
+		double left = left(player);
+		if (flick && left > SAME) {
+			set(player, player.getYRot() + Mth.wrapDegrees(goalYaw - player.getYRot()), goalPitch);
+			left = 0;
+			// The server learns it at the end of this tick.
+			held = 0;
+		}
 		fromYaw = player.getYRot();
 		fromPitch = player.getXRot();
-		double left = left(player);
 		if (left <= SAME) {
 			toYaw = fromYaw;
 			toPitch = fromPitch;
 			speed = 0;
 			return;
 		}
-		speed = flick ? Math.min(FLICK * config.facingSpeed.lo(), left <= LAST_STEP ? left : left * FLICK_BRAKE)
-			: step(left, turn, speed, config.aimSpeed.lo(), config.aimSpeed.hi(), picked, config.varyAim.get());
+		speed = step(left, turn, speed, config.aimSpeed.lo(), config.aimSpeed.hi(), picked, config.varyAim.get());
 		// The way bends a little at first and is straight at the end, so it always arrives.
 		double angle = speed == left ? 0 : bend * Math.min(1, left / turn);
 		double part = speed / left;

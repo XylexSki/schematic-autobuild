@@ -30,12 +30,18 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemLore;
-import net.minecraft.world.level.block.Block;
 
-/** Gets one missing item at a time, in whole stacks: from the player's orders, from the auction house, or with /give. Makes room with /sell. */
+/**
+ * Gets one missing item at a time, in whole stacks: from the player's orders, from the auction house, or with /give. Makes room with /sell.
+ * After each errand it is done and waits for the builder, which starts the next one or closes it. The auction house stays open until then.
+ */
 final class Supplier {
 	private enum Phase {
-		IDLE, SELL, ORDERS, LIST, EDIT, COLLECT, AUCTION, BUY, GIVE, CLOSE
+		IDLE, SELL, ORDERS, LIST, EDIT, COLLECT, AUCTION, BUY, BACK, GIVE, CLOSE, DONE
+	}
+
+	interface Swap {
+		void swap(Item from, Item to, int count);
 	}
 
 	private static final int ANSWER_TICKS = 200;
@@ -43,6 +49,11 @@ final class Supplier {
 	private static final int FILL_TICKS = 40;
 	private static final int RETRY_TICKS = 600;
 	private static final int NO_AUCTION_TICKS = 6000;
+	/** The server shows the list again this long after a purchase, or not at all. */
+	private static final int BACK_TICKS = 30;
+	/** No confirm page after this long: somebody else was faster. */
+	private static final int LOST_TICKS = 60;
+	private static final int MOST_LOST = 3;
 	/** A menu that a slow server opens this late is still an answer to our command. */
 	private static final int LATE_TICKS = 600;
 	/** The most stacks of one item to fetch at once, so there is room for others. */
@@ -65,6 +76,7 @@ final class Supplier {
 	private final Menus menus;
 	private final Typing typing;
 	private final BiConsumer<String, Boolean> tell;
+	private final Swap swap;
 
 	private Phase phase = Phase.IDLE;
 	private Phase next;
@@ -79,13 +91,24 @@ final class Supplier {
 	private boolean single;
 	private int waited;
 	private int menuId;
+	/** The menu that was already open when the command was sent, or -1. It is not the answer. */
+	private int stale = -1;
 	private int listingId;
 	private int menuTicks;
 	private int menuWait;
 	private int clicks;
 	private Item bought;
 	private Offer offer;
+	/** The listing as it looked before the purchase. */
+	private ItemStack sold = ItemStack.EMPTY;
+	/** What the cheapest listing since the last search costs each, or infinite right after a search. */
+	private double cheapest;
+	/** The list is open again after a purchase, so there may be more to buy without a new search. */
+	private boolean again;
+	private int lost;
 	private boolean confirmed;
+	/** This server asks to confirm every purchase. */
+	private boolean asks;
 	private String problem = "";
 	private int now;
 	private int lateUntil;
@@ -98,17 +121,19 @@ final class Supplier {
 	private final Set<Integer> offered = new HashSet<>();
 	private int sellAgain;
 
-	Supplier(Config config, Random random, Menus menus, Typing typing, BiConsumer<String, Boolean> tell) {
+	Supplier(Config config, Random random, Menus menus, Typing typing, BiConsumer<String, Boolean> tell, Swap swap) {
 		this.config = config;
 		this.random = random;
 		this.menus = menus;
 		this.typing = typing;
 		this.tell = tell;
+		this.swap = swap;
 	}
 
 	/** For a new build. */
 	void reset() {
 		orders = null;
+		asks = false;
 		retry();
 	}
 
@@ -124,6 +149,16 @@ final class Supplier {
 
 	boolean isBusy() {
 		return phase != Phase.IDLE;
+	}
+
+	/** An errand is over, and the builder has to start the next one or close it. */
+	boolean isDone() {
+		return phase == Phase.DONE;
+	}
+
+	void close() {
+		again = false;
+		closeThen(Phase.IDLE);
 	}
 
 	boolean ownsScreen() {
@@ -154,19 +189,32 @@ final class Supplier {
 		return !never.contains(wanted) && now >= notBefore.getOrDefault(wanted, 0);
 	}
 
-	/** Starts an errand unless this item failed a moment ago. Food is never ordered or replaced by something similar. */
-	boolean start(LocalPlayer player, Item wanted, int count, Plan plan, boolean food) {
-		if (isBusy() || !mayAsk(wanted)) {
+	/**
+	 * Starts an errand unless this item failed a moment ago. Slots is the room for everything that is missing now.
+	 * Food is never ordered or replaced by something similar.
+	 */
+	boolean start(LocalPlayer player, Item wanted, int count, int slots, Plan plan, boolean food) {
+		if (isBusy() && !isDone() || !mayAsk(wanted)) {
 			return false;
 		}
-		item = wanted;
+		boolean goOn = again && wanted == item && isListOpen();
+		again = false;
+		lost = 0;
 		amount = count;
 		this.plan = plan;
+		if (goOn) {
+			phase = Phase.AUCTION;
+			waited = 0;
+			// Looks at the list for a moment, as at a new one.
+			menuId = -1;
+			return true;
+		}
+		item = wanted;
 		this.food = food;
 		family = false;
 		retried = false;
 		single = false;
-		if (maySell(player)) {
+		if (maySell(player, slots)) {
 			offered.clear();
 			selling.clear();
 			go(Phase.SELL);
@@ -192,6 +240,7 @@ final class Supplier {
 			mc.screen.onClose();
 		}
 		phase = Phase.IDLE;
+		again = false;
 		typing.stop();
 	}
 
@@ -201,14 +250,17 @@ final class Supplier {
 		clicks = 0;
 		confirmed = false;
 		String id = BuiltInRegistries.ITEM.getKey(item).getPath();
-		switch (to) {
-			case ORDERS -> typing.type("order");
-			case AUCTION -> typing.type("ah " + Market.search(family ? Market.family(id).replace('_', ' ') : ENGLISH.getOrDefault(item.getDescriptionId(), name(item)),
-				!single));
-			case GIVE -> typing.type("give @s " + BuiltInRegistries.ITEM.getKey(item) + " " + Market.wholeStacks(amount, item.getDefaultMaxStackSize(), MOST_STACKS));
-			case SELL -> typing.type("sell");
-			default -> {
-			}
+		String command = switch (to) {
+			case ORDERS -> "order";
+			case AUCTION -> "ah " + Market.search(family ? Market.family(id).replace('_', ' ') : ENGLISH.getOrDefault(item.getDescriptionId(), name(item)), !single);
+			case GIVE -> "give @s " + BuiltInRegistries.ITEM.getKey(item) + " " + Market.wholeStacks(amount, item.getDefaultMaxStackSize(), MOST_STACKS);
+			case SELL -> "sell";
+			default -> null;
+		};
+		stale = command != null && mc.screen instanceof ContainerScreen screen ? screen.getMenu().containerId : -1;
+		if (command != null) {
+			cheapest = Double.POSITIVE_INFINITY;
+			typing.type(command);
 		}
 	}
 
@@ -216,6 +268,18 @@ final class Supplier {
 		phase = Phase.CLOSE;
 		next = to;
 		menus.closeAll();
+	}
+
+	private void finish() {
+		if (isListOpen()) {
+			phase = Phase.DONE;
+		} else {
+			closeThen(Phase.DONE);
+		}
+	}
+
+	private boolean isListOpen() {
+		return mc.screen instanceof ContainerScreen && Market.isListing(Menus.title(mc.screen));
 	}
 
 	private void fail(String reason) {
@@ -229,13 +293,13 @@ final class Supplier {
 			tell.accept(text, true);
 		}
 		notBefore.put(item, now + RETRY_TICKS);
-		closeThen(Phase.IDLE);
+		finish();
 	}
 
 	private void done(String message) {
 		problem = "";
 		tell.accept(message, false);
-		closeThen(Phase.IDLE);
+		finish();
 	}
 
 	/** Returns true while there is something to do. */
@@ -271,6 +335,7 @@ final class Supplier {
 			case COLLECT -> collect(player, late);
 			case AUCTION -> auction(player);
 			case BUY -> buy(player);
+			case BACK -> back();
 			case GIVE -> {
 				if (Stock.count(player, item) > before) {
 					done("Got " + name(item) + " with /give");
@@ -287,9 +352,9 @@ final class Supplier {
 	// ---- /sell ----
 
 	/** When there is no room, or with Smart inventory not enough room for everything that is missing. */
-	private boolean maySell(LocalPlayer player) {
+	private boolean maySell(LocalPlayer player, int slots) {
 		int free = freeSlots(player);
-		return config.sell.get() && Typing.knows(player, "sell") && now >= sellAgain && (free == 0 || config.smartInventory.get() && free < plan.stacksMissing(wanted -> Stock.count(player, wanted)))
+		return config.sell.get() && Typing.knows(player, "sell") && now >= sellAgain && (free == 0 || config.smartInventory.get() && free < slots)
 			&& player.getInventory().getNonEquipmentItems().stream().anyMatch(stack -> isJunk(player, stack));
 	}
 
@@ -394,9 +459,12 @@ final class Supplier {
 	private void edit(LocalPlayer player, boolean late) {
 		ChestMenu menu = open(title -> title.contains("edit order"));
 		int chest = -1;
-		// The last chest is the button. The first one is the ordered item when somebody orders chests.
+		// The button is a chest, in whatever slot. When somebody orders chests there are two, and the ordered one comes first or says how many were delivered.
 		for (int slot = 0; menu != null && slot < size(menu); slot++) {
-			chest = menu.getSlot(slot).getItem().is(Items.CHEST) ? slot : chest;
+			ItemStack stack = menu.getSlot(slot).getItem();
+			if (stack.is(Items.CHEST) && (chest < 0 || !Market.hasDelivered(lore(stack)))) {
+				chest = slot;
+			}
 		}
 		if (chest >= 0) {
 			click(player, menu, chest, ClickType.PICKUP);
@@ -464,28 +532,39 @@ final class Supplier {
 				}
 			}
 		}
+		boolean searched = Double.isInfinite(cheapest);
+		// What is left on the list must not cost much more than what it started with.
+		offers.removeIf(left -> left.each() > cheapest * config.priceLimit.lo());
+		offer = Market.pick(offers, config.buyLimit.lo(), config.priceLimit.lo());
+		if (offer == null && !searched) {
+			if (menuTicks > menuWait + FILL_TICKS) {
+				go(Phase.AUCTION);
+			}
+			return;
+		}
 		if (offers.isEmpty()) {
 			if (menuTicks > menuWait + FILL_TICKS && !food && !family && !single && !unclear) {
 				single = true;
-				closeThen(Phase.AUCTION);
+				go(Phase.AUCTION);
 			} else if (menuTicks > menuWait + FILL_TICKS) {
 				fail(unclear ? "the price on /ah is not readable" : "none for sale");
 			}
 			return;
 		}
-		offer = Market.pick(offers, config.buyLimit.lo(), config.priceLimit.lo());
 		AutoBuild.debug("Offers for {}: {}. Taking {}", item, offers, offer);
 		if (offer == null) {
 			if (!food && config.blockFamily.get() && !family && Market.family(BuiltInRegistries.ITEM.getKey(item).getPath()) != null) {
 				family = true;
 				single = false;
-				closeThen(Phase.AUCTION);
+				go(Phase.AUCTION);
 			} else {
 				fail("every listing is above your buy limit");
 			}
 			return;
 		}
-		bought = menu.getSlot(offer.slot()).getItem().getItem();
+		cheapest = offers.stream().mapToDouble(Offer::each).reduce(cheapest, Math::min);
+		sold = menu.getSlot(offer.slot()).getItem().copy();
+		bought = sold.getItem();
 		before = Stock.count(player, bought);
 		listingId = menu.containerId;
 		click(player, menu, offer.slot(), ClickType.PICKUP);
@@ -500,9 +579,20 @@ final class Supplier {
 	private void buy(LocalPlayer player) {
 		if (Stock.count(player, bought) > before) {
 			if (bought != item) {
-				plan.swap(item, Block.byItem(bought), offer.count());
+				swap.swap(item, bought, offer.count());
 			}
-			done("Bought " + offer.count() + " " + name(bought) + " for " + Market.show(offer.price()));
+			problem = "";
+			tell.accept("Bought " + offer.count() + " " + name(bought) + " for " + Market.show(offer.price()), false);
+			go(Phase.BACK);
+			return;
+		}
+		if (asks && !confirmed && waited > LOST_TICKS) {
+			// Nothing was paid without a confirm page.
+			if (++lost >= MOST_LOST) {
+				fail("other players were faster");
+			} else {
+				go(Phase.AUCTION);
+			}
 			return;
 		}
 		if (waited > ANSWER_TICKS) {
@@ -529,6 +619,18 @@ final class Supplier {
 		if (button >= 0) {
 			click(player, menu, button, ClickType.PICKUP);
 			confirmed = true;
+			asks = true;
+		}
+	}
+
+	/** After a purchase, the list comes back as a new menu, or it never closed and the listing is gone from it. */
+	private void back() {
+		if (isListOpen()) {
+			ChestMenu menu = ((ContainerScreen) mc.screen).getMenu();
+			again = menu.containerId != listingId || !ItemStack.matches(menu.getSlot(offer.slot()).getItem(), sold);
+		}
+		if (again || waited > BACK_TICKS) {
+			finish();
 		}
 	}
 
@@ -536,7 +638,7 @@ final class Supplier {
 
 	/** The open server menu when its title fits and it had time to load, else null. */
 	private ChestMenu open(Predicate<String> title) {
-		if (!(mc.screen instanceof ContainerScreen screen) || !title.test(Menus.title(screen))) {
+		if (!(mc.screen instanceof ContainerScreen screen) || screen.getMenu().containerId == stale || !title.test(Menus.title(screen))) {
 			return null;
 		}
 		if (menuId != screen.getMenu().containerId) {

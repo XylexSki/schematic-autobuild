@@ -88,8 +88,6 @@ public final class Config {
 	public final Num holdAimTime = Num.one("holdAimAfterMs", "Hold aim (ms)", 200, 0, 1000, 10,
 		"Hold the raised facing view for this long after placing a facing block before exiting to a normal block. Default 200 ms."
 			+ " Set to 0 to exit as soon as the raised return is recorded.");
-	public final Num facingSpeed = Num.one("facingSpeed", "Facing speed", 1, 1, 4, 1,
-		"Blocks that have a direction, such as pistons, get a quick flick of the camera instead of the normal aim speed. Higher is faster.");
 	public final Bool stability = new Bool("placementStability", "Placement stability", true,
 		"Require two matching completed grounded input, position, eye and sneak samples before Auto directional placement, also with Easy place.");
 	public final Num placeDelay = Num.range("placeDelayTicks", "Place delay (ticks)", 4, 8, 1, 40, 1,
@@ -105,7 +103,7 @@ public final class Config {
 	public final Num ghostCount = Num.one("ghostBlockCount", "Ghost block count", 3, 1, 20, 1,
 		"How many undone blocks in a row pause the build.");
 	public final Num aimSpeed = Num.range("aimSpeed", "Aim speed (degrees/tick)", 12, 24, 2, 90, 1,
-		"How fast the camera turns.");
+		"How fast the camera turns. For blocks that have a direction, such as pistons, it is there at once.");
 	public final Bool varyAim = new Bool("varyAimSpeed", "Vary aim speed", true,
 		"Turn slowly at the start and end of each turn and faster in the middle.");
 	public final Bool smoothCamera = new Bool("interpolationCamera", "Interpolation camera", true,
@@ -145,9 +143,9 @@ public final class Config {
 			+ " With Give commands, and in single player, it uses /give.");
 	public final Choice<Supplies> supplies = new Choice<>("supplies", "Supplies", Supplies.OFF,
 		"Get missing blocks. Give commands uses /give, for food too. So does single player, whatever you pick here. DonutSMP and Hugo SMP buy with /ah and pay with your in-game money."
-			+ " Use orders collects completed supplies before /ah. It always gets whole stacks.");
+			+ " Use orders collects completed supplies before /ah. It only gets what the blocks near you on the current layer need, in whole stacks.");
 	public final Bool smartInventory = new Bool("smartInventory", "Smart inventory", true,
-		"Enable rapid Donut buys and compatible Sell gathering. Off-center block placement is always enabled independently.");
+		"Enable rapid Donut buys and compatible Sell gathering: keeps /ah open and buys until everything for the blocks around you is there.");
 	public final Bool sell = new Bool("useSell", "Use /sell", false,
 		"When the inventory needs space, open /sell, put in whole stacks that the build does not need, such as empty buckets, and press the green glass pane."
 			+ " THIS CANNOT BE UNDONE. Tools, armor, food, potions, valuables and named or enchanted items stay.");
@@ -179,12 +177,12 @@ public final class Config {
 		"Place this block below floating parts and sand, and to climb or cross holes when there is no other way. Supports stay: you remove them yourself."
 			+ " To save blocks it may also drop up to 6 blocks (1.5 hearts).");
 	public final Address webhook = new Address("webhook", "Webhook",
-		"Discord webhook that gets the chat messages of AutoBuild, without coordinates. Keep it secret. It is saved as plain text in autobuild.json.");
+		"Discord webhook that gets the messages of AutoBuild, without coordinates. Keep it secret. It is saved as plain text in autobuild.json.");
 	public final Bool debug = new Bool("debug", "Debug", false, "Write commands, menus and prices to the game log.");
 	public final Num commandDelay = Num.range("commandDelaySeconds", "Command delay (s)", 1, 2, 0.5, 5, 0.1,
 		"Time to type a whole command.");
 
-	public final List<Setting> all = List.of(mode, easyPlace, teamwork, alwaysShift, holdAim, holdAimTime, facingSpeed, stability, placeDelay, breaks,
+	public final List<Setting> all = List.of(mode, easyPlace, teamwork, alwaysShift, holdAim, holdAimTime, stability, placeDelay, breaks,
 		blockCount, breakMinutes, ghostStop, ghostCount, aimSpeed, varyAim, smoothCamera, showNext, background, afk, afkFps, planTime, inputStop, openWait,
 		inventorySpeed, clickSwaps, hotbarDelay, speedPotion, sprint, jump, eagleLead, offhandTotem, autoEat, supplies, smartInventory, sell, useOrders,
 		orderWait, priceLimit, buyLimit, blockFamily, useHome, homeSlot, useBackup, backupSlot, layerFailsafe, layerFall, support, webhook, debug,

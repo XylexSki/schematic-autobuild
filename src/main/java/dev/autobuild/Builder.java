@@ -40,7 +40,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.phys.Vec2;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
 /** Runs one build from start to finish. Everything happens on the client tick, through normal player actions. */
@@ -136,7 +136,7 @@ public final class Builder {
 		Typing typing = new Typing(config, random);
 		supplier = new Supplier(config, random, menus, typing, this::tell);
 		homes = new Homes(config, typing);
-		easyPlace = new EasyPlace(config, keys, aim, stock, message -> tell(message, true));
+		easyPlace = new EasyPlace(config, keys, stock, () -> isAllowed(() -> { }));
 	}
 
 	static int ticks(double ms) {
@@ -161,7 +161,6 @@ public final class Builder {
 		if (!isAllowed(this::start)) {
 			return;
 		}
-		easyPlace.stop();
 		level = mc.level;
 		plan = null;
 		blocks = 0;
@@ -334,35 +333,34 @@ public final class Builder {
 
 	/** Between two ticks. */
 	public void frame() {
-		if ((state == State.RUNNING || easyPlace.isBusy()) && mc.player != null) {
+		if (state == State.RUNNING && mc.player != null) {
 			aim.frame(mc.player, mc.getDeltaTracker().getGameTimeDeltaPartialTick(false));
 		}
 	}
 
-	/** What the game has to tell the server as the player's view instead of the camera's, or null. */
-	public Vec2 view() {
-		return easyPlace.view();
+	/** The game is about to click hit for the player. True when it must not, because easy place does it or refuses it. */
+	public boolean takesClick(BlockHitResult hit) {
+		return state != State.RUNNING && easyPlace.takes(mc.player, hit);
 	}
 
-	/** The game's reply to a correction holds the view of the camera, but the game does not note that down. */
-	static void toldView(LocalPlayer player) {
-		player.yRotLast = player.getYRot();
-		player.xRotLast = player.getXRot();
+	/** Send lets the game tell the server where the player is and looks. */
+	public void sendView(LocalPlayer player, Runnable send) {
+		easyPlace.sendView(player, send);
 	}
 
-	/** The server corrects the player's position or view, and answer lets the game do that and reply. */
-	public void corrected(boolean turns, Runnable answer) {
-		if (easyPlace.view() == null || mc.player == null || mc.player.isPassenger()) {
-			answer.run();
-			if (mc.player != null) {
-				toldView(mc.player);
-			}
-			if (turns) {
-				// Goes on from the new view.
-				aim.stop();
-			}
-		} else {
-			easyPlace.corrected(mc.player, turns, answer);
+	/** The server has handled the player's clicks up to this number. */
+	public void answered(int sequence) {
+		easyPlace.answered(sequence);
+	}
+
+	/** The server moved or turned the player. The game has replied with the view of the camera, but does not note that down. */
+	public void corrected(boolean turns) {
+		mc.player.yRotLast = mc.player.getYRot();
+		mc.player.xRotLast = mc.player.getXRot();
+		easyPlace.stop();
+		if (turns) {
+			// Goes on from the new view.
+			aim.stop();
 		}
 	}
 
@@ -373,8 +371,10 @@ public final class Builder {
 		if (mc.isPaused()) {
 			return;
 		}
-		if (state != State.RUNNING) {
-			easyPlace();
+		if (state == State.RUNNING || mc.player == null) {
+			easyPlace.stop();
+		} else {
+			easyPlace.tick(mc.player);
 		}
 		if (state == State.OFF) {
 			return;
@@ -391,22 +391,6 @@ public final class Builder {
 				end("Stopped: internal error, see the game log", true);
 			}
 		}
-	}
-
-	private void easyPlace() {
-		if (mc.player == null) {
-			easyPlace.stop();
-			return;
-		}
-		aim.begin(mc.player);
-		if (easyPlace.isAsked(mc.player)) {
-			if (isAllowed(() -> { })) {
-				easyPlace.start(mc.player);
-			} else {
-				easyPlace.stop();
-			}
-		}
-		easyPlace.tick(mc.player);
 	}
 
 	/** AFK performance: draws fewer frames while the build runs and the player is away. */

@@ -24,6 +24,14 @@ final class Keys {
 		sneak(sneak);
 	}
 
+	/** Stops the player, who may walk in any direction. */
+	void stand(boolean sneak) {
+		walk(false, false, sneak);
+		for (KeyMapping key : List.of(options.keyDown, options.keyLeft, options.keyRight)) {
+			set(key, false);
+		}
+	}
+
 	/** Leaves the walking keys to the player. */
 	void sneak(boolean sneak) {
 		set(options.keyShift, sneak);
@@ -40,7 +48,7 @@ final class Keys {
 	void release() {
 		if (pressed) {
 			pressed = false;
-			for (KeyMapping key : List.of(options.keyUp, options.keyJump, options.keySprint, options.keyShift, options.keyUse)) {
+			for (KeyMapping key : List.of(options.keyUp, options.keyDown, options.keyLeft, options.keyRight, options.keyJump, options.keySprint, options.keyShift, options.keyUse)) {
 				set(key, Minecraft.getInstance().screen == null && isHeld(key));
 			}
 		}
@@ -60,20 +68,6 @@ final class Keys {
 	boolean playerIsBusy(boolean mayWalk) {
 		return isHeld(options.keyAttack) || isHeld(options.keyUse) || !mayWalk && (isHeld(options.keyUp) || isHeld(options.keyDown)
 			|| isHeld(options.keyLeft) || isHeld(options.keyRight) || isHeld(options.keyJump) || isHeld(options.keyShift));
-	}
-
-	/** The player holds the use key, or pressed it since the last tick. */
-	boolean takeUse() {
-		return takeClicks() | isHeld(options.keyUse);
-	}
-
-	/** The player pressed the use key since the last tick. The game does not see these clicks any more. */
-	boolean takeClicks() {
-		boolean clicked = false;
-		while (options.keyUse.consumeClick()) {
-			clicked = true;
-		}
-		return clicked;
 	}
 
 	private static boolean isHeld(KeyMapping mapping) {

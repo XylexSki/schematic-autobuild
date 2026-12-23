@@ -9,9 +9,12 @@ import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderEvents;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -43,6 +46,8 @@ public final class AutoBuild implements ClientModInitializer {
 			}
 			builder().tick();
 		});
+		UseBlockCallback.EVENT.register((player, level, hand, hit) -> level.isClientSide() && hand == InteractionHand.MAIN_HAND && builder().takesClick(hit)
+			? InteractionResult.FAIL : InteractionResult.PASS);
 		WorldRenderEvents.END_EXTRACTION.register(context -> builder().frame());
 		HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("autobuild", "status"), (graphics, delta) -> Hud.render(graphics, builder()));
 		ClientPlayConnectionEvents.DISCONNECT.register((listener, mc) -> mc.execute(() -> builder().cancel("Stopped: you left the world")));

@@ -44,6 +44,7 @@ import net.minecraft.client.gui.components.events.ContainerEventHandler;
 import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.DisconnectedScreen;
 import net.minecraft.client.gui.screens.inventory.ContainerScreen;
+import net.minecraft.client.gui.screens.inventory.CrafterScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.input.MouseButtonInfo;
@@ -62,8 +63,10 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
+import net.minecraft.world.level.block.entity.CrafterBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
@@ -86,7 +89,7 @@ public final class BuildTest implements FabricClientGameTest {
 	private volatile int viewTicks;
 	private float viewYaw;
 	private float viewPitch;
-	/** The view before easy place, and how far the camera ever was from it. */
+	/** The view before a click with easy place, and how far the camera ever was from it. */
 	private volatile float easyYaw;
 	private volatile float easyPitch;
 	private volatile double moved;
@@ -139,7 +142,7 @@ public final class BuildTest implements FabricClientGameTest {
 		tests.put("pillars", this::pillars);
 		tests.put("layer", this::startsWhereThePlayerStands);
 		tests.put("easy", this::easyPlace);
-		tests.put("anywhere", this::easyPlaceFromAnywhere);
+		tests.put("clicks", this::easyPlaceClicks);
 		tests.put("parkour", this::parkour);
 		tests.put("water", this::swims);
 		tests.put("bridge", this::bridges);
@@ -177,22 +180,18 @@ public final class BuildTest implements FabricClientGameTest {
 			System.out.println("PASSED stops after leaving the world");
 		}
 		if (only.isEmpty() || only.contains("trouble")) {
-			// Two halves can run side by side, each with its own port.
-			boolean second = only.contains("troubleB");
 			Properties port = new Properties();
-			port.setProperty("server-port", second ? "25566" : "25565");
+			port.setProperty("server-port", "25566");
 			try (TestDedicatedServerContext dedicated = context.worldBuilder().createServer(port); TestServerConnection connection = dedicated.connect()) {
 				server = dedicated;
 				connection.getClientWorld().waitForChunksRender();
 				server.runOnServer(s -> HardServer.addLag(s.getPlayerList().getPlayers().getFirst()));
-				command("gamemode creative @a");
 				context.runOnClient(mc -> AutoBuild.config().allowedServers.add(mc.getCurrentServer() == null ? "this server" : mc.getCurrentServer().ip));
 				useKey(true);
-				for (HardServer.Trouble trouble : HardServer.Trouble.values()) {
-					if (only.isEmpty() || only.equals("trouble") || trouble.ordinal() % 2 == (second ? 1 : 0)) {
-						easyPlaceWith(trouble);
-					}
+				for (HardServer.Trouble trouble : List.of(HardServer.Trouble.NONE, HardServer.Trouble.LAG, HardServer.Trouble.SLOW)) {
+					easyPlaceWith(trouble);
 				}
+				easyPlaceOnStrictServer();
 				HardServer.trouble = HardServer.Trouble.NONE;
 				useKey(false);
 			}
@@ -941,49 +940,225 @@ public final class BuildTest implements FabricClientGameTest {
 		}
 	}
 
-	/** One press of the use key for each block. The view at the start would give another direction, or another item. */
+	/** One press of the use key for each block, all from one spot, looking down at the ground. The camera never moves. */
 	private void easyPlace() {
 		useKey(true);
-		easy("piston[facing=up]", at(2, 0, 1), "piston[facing=up]");
-		easy("observer[facing=down]", at(2, 0, 1), "observer[facing=down]");
-		easy("piston[facing=east]", at(2, 0, 2), "piston[facing=east]");
-		easy("piston[facing=south]", at(2, 0, 2), "piston[facing=south]");
-		easy("observer[facing=west]", at(2, 0, 2), "observer[facing=west]");
-		easy("dispenser[facing=south]", at(2, 0, 2), "dispenser[facing=south]");
-		easy("furnace[facing=east]", at(2, 0, 2), "furnace[facing=east]");
-		easy("oak_stairs[facing=north]", at(2, 0, 2), "oak_stairs[facing=north]");
-		easy("stone", at(3, 0, 1), "stone");
-		// The game itself decides about hoppers.
-		easy("hopper[facing=north]", at(3, 0, 1), "hopper[facing=down]");
-		useKey(false);
-	}
-
-	/** All from one spot, looking down at the ground. No real view from there gives most of these. */
-	private void easyPlaceFromAnywhere() {
-		useKey(true);
-		BlockPos stand = at(3, 0, 1);
-		command("gamemode creative @a");
-		easy("piston[facing=down]", stand, "piston[facing=down]");
-		check(moved == 0, "the camera moved by " + moved + " degrees for the upside-down piston");
-		command("gamemode survival @a");
 		for (Direction side : Direction.values()) {
-			for (String block : List.of("piston", "observer", "dispenser", "end_rod")) {
-				String wanted = block + "[facing=" + side.getName() + "]";
-				easy(wanted, stand, wanted);
+			for (String block : List.of("piston", "observer", "dispenser")) {
+				easy(block + "[facing=" + side.getName() + "]");
 			}
 		}
 		for (Direction side : Direction.Plane.HORIZONTAL) {
-			for (String block : List.of("oak_stairs[half=top,facing=", "oak_trapdoor[half=top,facing=", "repeater[facing=")) {
-				String wanted = block + side.getName() + "]";
-				easy(wanted, stand, wanted);
+			easy("oak_stairs[facing=" + side.getName() + "]");
+			// These need more clicks once they stand.
+			easy("repeater[facing=" + side.getName() + ",delay=3]");
+			easy("oak_fence_gate[facing=" + side.getName() + ",open=true]");
+		}
+		for (String wanted : List.of("stone", "crafter[orientation=down_west]", "oak_sign[rotation=6]", "white_banner[rotation=11]", "furnace[facing=east]", "chest[facing=south]",
+			"comparator[facing=north,mode=subtract]", "oak_trapdoor[facing=north,open=true]", "note_block[note=4]", "lever[face=floor,facing=north,powered=true]",
+			"oak_log", "water")) {
+			easy(wanted);
+		}
+		// Hoppers do not turn with the player, so the click decides.
+		easy("hopper[facing=north]", "hopper[facing=down]", "");
+		// A click on the ground cannot give these.
+		easy("oak_slab[type=top]", "air", "does not fit");
+		easy("end_rod[facing=west]", "air", "does not fit");
+		easy("ladder[facing=west]", "air", "does not fit");
+		useKey(false);
+	}
+
+	private void easy(String wanted) {
+		easy(wanted, wanted, "");
+	}
+
+	private void easy(String wanted, String expected, String hint) {
+		BlockPos target = prepare(Map.of(at(1, 0, 1), wanted), at(3, 0, 1)).getFirst();
+		// The player turns around and presses at once, before the server knows the new view.
+		context.runOnClient(mc -> mc.player.setYRot(Clicks.yaw(mc.player.getEyePosition().subtract(Vec3.atBottomCenterOf(target)))));
+		context.waitTicks(3);
+		lookAt(Vec3.atBottomCenterOf(target));
+		press();
+		if (!expected.equals("air")) {
+			waitFor(() -> onServer(target).equals(state(expected)), "easy place of " + wanted + ", now " + onServer(target));
+		}
+		context.waitTicks(20);
+		checkEasy(wanted, List.of(target), List.of(expected));
+		check(overlay().contains(hint), wanted + " says " + overlay());
+	}
+
+	/** What a click may do besides placing one block. */
+	private void easyPlaceClicks() {
+		useKey(true);
+		// Nothing in the schematic there: refused, except when crouching.
+		BlockPos target = prepare(Map.of(at(1, 0, 1), "stone"), at(3, 0, 1)).getFirst();
+		BlockPos beside = target.south();
+		lookAt(Vec3.atBottomCenterOf(beside));
+		press();
+		context.waitTicks(10);
+		check(onServer(beside).isAir() && overlay().contains("nothing to place"), "extra block: " + onServer(beside) + ", " + overlay());
+		context.getInput().holdKey(GLFW.GLFW_KEY_LEFT_SHIFT);
+		context.waitTicks(5);
+		press();
+		context.waitTicks(10);
+		context.getInput().releaseKey(GLFW.GLFW_KEY_LEFT_SHIFT);
+		check(onServer(beside).is(Blocks.DIRT), "crouching gave " + onServer(beside));
+
+		// Food is eaten, not swapped for a block. Without the item, nothing happens.
+		target = prepare(Map.of(at(1, 0, 1), "stone"), at(3, 0, 1)).getFirst();
+		command("item replace entity @a hotbar.0 with golden_apple");
+		context.waitTicks(3);
+		lookAt(Vec3.atBottomCenterOf(target));
+		press();
+		context.waitTicks(10);
+		check(onServer(target).isAir(), "food placed " + onServer(target));
+		command("clear @a");
+		context.waitTicks(3);
+		press();
+		context.waitTicks(10);
+		check(onServer(target).isAir() && overlay().contains("You have no Stone"), "no item: " + onServer(target) + ", " + overlay());
+
+		// Off: the game places what is in the hand.
+		target = prepare(Map.of(at(1, 0, 1), "piston[facing=down]"), at(3, 0, 1)).getFirst();
+		context.runOnClient(mc -> AutoBuild.config().easyPlace.set(false));
+		lookAt(Vec3.atBottomCenterOf(target));
+		press();
+		context.waitTicks(10);
+		check(onServer(target).is(Blocks.DIRT), "off: " + onServer(target));
+
+		// Against a chest it crouches. With nothing to place there, the chest opens.
+		List<BlockPos> both = prepare(blocks(at(1, 0, 1), "chest[facing=east]", at(1, 1, 1), "observer[facing=down]"), at(3, 0, 1));
+		command("setblock " + text(both.get(0)) + " chest[facing=east]");
+		context.waitTicks(3);
+		lookAt(Vec3.atBottomCenterOf(both.get(0)).add(0, 0.875, 0));
+		press();
+		context.waitTicks(20);
+		checkEasy("observer on a chest", both, List.of("chest[facing=east]", "observer[facing=down]"));
+		check(!context.computeOnClient(mc -> mc.player.isShiftKeyDown()), "still crouches");
+		lookAt(Vec3.atBottomCenterOf(both.get(0)).add(0.4375, 0.4, 0));
+		press();
+		context.waitForScreen(ContainerScreen.class);
+		context.setScreen(() -> null);
+
+		// Another click does not change a repeater that is right.
+		target = prepare(Map.of(at(1, 0, 1), "repeater[facing=north,delay=2]"), at(3, 0, 1)).getFirst();
+		lookAt(Vec3.atBottomCenterOf(target));
+		for (int i = 0; i < 6; i++) {
+			press();
+			context.waitTicks(7);
+		}
+		checkEasy("clicked repeater", List.of(target), List.of("repeater[facing=north,delay=2]"));
+
+		// One click on a repeater that already stands sets it.
+		target = prepare(Map.of(at(1, 0, 1), "repeater[facing=north,delay=4]"), at(3, 0, 1)).getFirst();
+		command("setblock " + text(target) + " repeater[facing=north]");
+		context.waitTicks(3);
+		lookAt(Vec3.atBottomCenterOf(target));
+		press();
+		context.waitTicks(30);
+		checkEasy("standing repeater", List.of(target), List.of("repeater[facing=north,delay=4]"));
+
+		// The second click brings the water, from the inventory.
+		String stairs = "oak_stairs[facing=south,waterlogged=true]";
+		target = prepare(Map.of(at(1, 0, 1), stairs), at(3, 0, 1)).getFirst();
+		command("item replace entity @a inventory.5 with water_bucket");
+		context.waitTicks(3);
+		lookAt(Vec3.atBottomCenterOf(target));
+		press();
+		context.waitTicks(20);
+		press();
+		context.waitTicks(40);
+		checkEasy(stairs, List.of(target), List.of(stairs));
+
+		// The slots of a crafter are closed when it opens.
+		target = prepare(Map.of(at(1, 0, 1), "crafter[orientation=up_east]"), at(3, 0, 1)).getFirst();
+		BlockPos crafter = target;
+		context.runOnClient(mc -> ((CrafterBlockEntity) SchematicWorldHandler.getSchematicWorld().getBlockEntity(crafter)).setSlotState(4, false));
+		lookAt(Vec3.atBottomCenterOf(target));
+		press();
+		context.waitTicks(20);
+		press();
+		context.waitForScreen(CrafterScreen.class);
+		context.waitTicks(10);
+		context.setScreen(() -> null);
+		check(server.computeOnServer(s -> s.overworld().getBlockEntity(crafter) instanceof CrafterBlockEntity real && real.isSlotDisabled(4) && !real.isSlotDisabled(3)),
+			"crafter slots are not set");
+
+		// The player walks, stops for the click, and walks on.
+		target = prepare(Map.of(at(1, 0, 1), "piston[facing=down]"), at(6, 0, 1)).getFirst();
+		lookAt(Vec3.atBottomCenterOf(target));
+		context.getInput().holdKey(GLFW.GLFW_KEY_W);
+		context.waitTicks(8);
+		BlockPos floor = target;
+		lookAt(Vec3.atBottomCenterOf(floor));
+		double from = context.computeOnClient(mc -> mc.player.getX());
+		press();
+		waitFor(() -> !onServer(floor).isAir(), "easy place while walking");
+		context.waitTicks(10);
+		check(context.computeOnClient(mc -> mc.player.getX()) < from - 0.5, "does not walk on");
+		context.getInput().releaseKey(GLFW.GLFW_KEY_W);
+		checkEasy("piston while walking", List.of(target), List.of("piston[facing=down]"));
+		useKey(false);
+	}
+
+	/** Easy place on a server that makes it hard. */
+	private void easyPlaceWith(HardServer.Trouble trouble) {
+		for (String wanted : List.of("piston[facing=down]", "piston[facing=west]", "observer[facing=east]", "oak_stairs[facing=south]", "repeater[facing=east,delay=4]")) {
+			// Once, and impatiently.
+			for (int clicks : new int[] {1, 4}) {
+				BlockPos target = prepare(Map.of(at(1, 0, 1), wanted), at(3, 0, 1)).getFirst();
+				lookAt(Vec3.atBottomCenterOf(target));
+				HardServer.trouble = trouble;
+				context.waitTicks(10);
+				for (int i = 0; i < clicks; i++) {
+					press();
+					context.waitTicks(3);
+				}
+				context.waitTicks(trouble == HardServer.Trouble.SLOW ? 80 : 40);
+				checkEasy(trouble + ", " + clicks + " clicks, " + wanted, List.of(target), List.of(wanted));
 			}
 		}
-		for (String wanted : List.of("oak_log[axis=x]", "oak_log[axis=z]", "oak_slab[type=top]", "crafter[orientation=down_west]", "oak_sign[rotation=6]")) {
-			easy(wanted, stand, wanted);
+		row(trouble);
+		System.out.println("PASSED trouble " + trouble);
+	}
+
+	/** Such a server decides itself. The player is told, and a block that needs no other view still works. */
+	private void easyPlaceOnStrictServer() {
+		for (String wanted : List.of("piston[facing=down]", "piston[facing=east]")) {
+			BlockPos target = prepare(Map.of(at(1, 0, 1), wanted), at(3, 0, 1)).getFirst();
+			lookAt(Vec3.atBottomCenterOf(target));
+			HardServer.trouble = HardServer.Trouble.STRICT;
+			context.waitTicks(10);
+			press();
+			context.waitTicks(30);
+			boolean own = wanted.contains("east");
+			checkEasy("strict server, " + wanted, List.of(target), List.of(own ? wanted : "air"));
+			check(own || overlay().contains("took this block back"), "strict server says " + overlay());
 		}
-		// Nothing holds a ladder here, so nothing may be placed.
-		easy("ladder[facing=west]", stand, "air");
-		useKey(false);
+		System.out.println("PASSED trouble STRICT");
+	}
+
+	/** Holds the key and looks from block to block. */
+	private void row(HardServer.Trouble trouble) {
+		List<String> row = List.of("piston[facing=down]", "piston[facing=south]", "stone", "piston[facing=west]", "oak_stairs[facing=south]", "observer[facing=east]");
+		Map<BlockPos, String> blocks = new LinkedHashMap<>();
+		// From the ends to the middle, so that no placed block is in the way of the next.
+		List<Integer> places = List.of(0, 5, 1, 4, 2, 3);
+		for (int i = 0; i < row.size(); i++) {
+			blocks.put(at(places.get(i), 0, 1), row.get(i));
+		}
+		List<BlockPos> targets = prepare(blocks, at(3, 0, 3));
+		lookAt(Vec3.atBottomCenterOf(targets.getFirst()));
+		HardServer.trouble = trouble;
+		context.waitTicks(10);
+		context.getInput().holdKey(GLFW.GLFW_KEY_U);
+		for (BlockPos target : targets) {
+			lookAt(Vec3.atBottomCenterOf(target));
+			waitFor(() -> !onServer(target).isAir(), trouble + ", row: block at " + target);
+		}
+		context.getInput().releaseKey(GLFW.GLFW_KEY_U);
+		context.waitTicks(60);
+		checkEasy(trouble + ", row", targets, row);
 	}
 
 	/** Puts the use key on U, or back on its normal button. */
@@ -994,192 +1169,89 @@ public final class BuildTest implements FabricClientGameTest {
 		});
 	}
 
-	/** Easy place on a server that makes it hard. */
-	private void easyPlaceWith(HardServer.Trouble trouble) {
-		Config.View view = Config.View.QUICK;
-		if (trouble == HardServer.Trouble.REFUSED) {
-			clicks(trouble, view, "piston[facing=down]", 1, "air");
-			check(easyView() == Config.View.QUICK, "changed the setting although no block was turned");
-			return;
-		}
-		if (trouble == HardServer.Trouble.STRICT) {
-			clicks(HardServer.Trouble.NONE, view, "piston[facing=down]", 1, "piston[facing=down]");
-			// Only looking up at it from below would be a real click. The second refusal says so.
-			clicks(trouble, view, "piston[facing=down]", 1, "air");
-			check(easyView() == Config.View.QUICK, "changed the setting after one block");
-			clicks(trouble, view, "piston[facing=down]", 1, "air");
-			check(easyView() == Config.View.REAL, "stays with " + easyView());
-			check(overlay().contains("stand lower and look up"), "says " + overlay());
-			view = Config.View.REAL;
-			for (String wanted : List.of("piston[facing=up]", "piston[facing=east]", "observer[facing=west]", "oak_stairs[facing=west]", "stone")) {
-				clicks(trouble, view, wanted, 4, wanted);
-			}
-			clicks(trouble, view, "piston[facing=west]", 4, "air");
-			check(overlay().contains("look east") || overlay().contains("Stand at"), "says " + overlay());
-			System.out.println("PASSED trouble " + trouble);
-			return;
-		}
-		if (trouble == HardServer.Trouble.OLD_VIEW) {
-			// Nothing can know that before the first block.
-			clicks(trouble, view, "piston[facing=down]", 1, "piston[facing=east]");
-			check(easyView() == Config.View.SLOW, "stays with " + easyView());
-			view = Config.View.SLOW;
-		}
-		for (String wanted : List.of("piston[facing=down]", "piston[facing=west]", "observer[facing=east]", "oak_stairs[facing=south,half=top]")) {
-			clicks(trouble, view, wanted, 1, wanted);
-			clicks(trouble, view, wanted, 4, wanted);
-		}
-		row(trouble, view);
-		check(easyView() == (trouble == HardServer.Trouble.TURN_BACK ? Config.View.CAMERA : view), "changed to " + easyView());
-		if (trouble == HardServer.Trouble.NONE) {
-			row(trouble, Config.View.SLOW);
-			row(trouble, Config.View.CAMERA);
-			clicks(trouble, Config.View.REAL, "piston[facing=east]", 1, "piston[facing=east]");
-			clicks(trouble, Config.View.REAL, "piston[facing=down]", 2, "air");
-		}
-		System.out.println("PASSED trouble " + trouble);
+	private void press() {
+		context.getInput().pressKey(GLFW.GLFW_KEY_U);
 	}
 
+	/** The hint above the hotbar. By type, because a normal client has other field names. */
 	private String overlay() {
 		return context.computeOnClient(mc -> {
-			try {
-				Field field = Gui.class.getDeclaredField("overlayMessageString");
-				field.setAccessible(true);
-				return field.get(mc.gui) instanceof Component text ? text.getString() : "";
-			} catch (ReflectiveOperationException e) {
-				throw new AssertionError(e);
+			String texts = "";
+			for (Field field : Gui.class.getDeclaredFields()) {
+				if (field.getType() == Component.class) {
+					field.setAccessible(true);
+					try {
+						texts += field.get(mc.gui) instanceof Component text ? text.getString() : "";
+					} catch (IllegalAccessException e) {
+						throw new AssertionError(e);
+					}
+				}
 			}
+			return texts;
 		});
 	}
 
-	private Config.View easyView() {
-		return context.computeOnClient(mc -> AutoBuild.config().easyView.get());
-	}
-
-	/** Clicks quickly on one block, from the east. */
-	private void clicks(HardServer.Trouble trouble, Config.View view, String wanted, int clicks, String expected) {
-		String what = trouble + ", " + view + ", " + clicks + " clicks, " + wanted;
-		BlockPos target = prepare(view, Map.of(at(1, 0, 1), wanted), at(3, 0, 1)).getFirst();
-		lookAtFloor(target);
-		context.waitTicks(10);
-		HardServer.trouble = trouble;
-		context.waitTicks(10);
-		for (int i = 0; i < clicks; i++) {
-			context.getInput().pressKey(GLFW.GLFW_KEY_U);
-			context.waitTicks(3);
-		}
-		context.waitTicks(60);
-		check(onServer(target) == state(expected), what + " gave " + onServer(target));
-		check(blocksAround(target) == (expected.equals("air") ? 0 : 1), what + " gave " + blocksAround(target) + " blocks");
-	}
-
-	/** Holds the key and looks from block to block. The second and fourth already are right for the player's own view. */
-	private void row(HardServer.Trouble trouble, Config.View view) {
-		List<String> row = List.of("piston[facing=down]", "piston[facing=south]", "piston[facing=west]", "piston[facing=south]", "oak_stairs[facing=south,half=top]",
-			"observer[facing=east]");
+	private static Map<BlockPos, String> blocks(BlockPos first, String firstBlock, BlockPos second, String secondBlock) {
 		Map<BlockPos, String> blocks = new LinkedHashMap<>();
-		for (int x = 0; x < row.size(); x++) {
-			blocks.put(at(x, 0, 1), row.get(x));
-		}
-		List<BlockPos> targets = prepare(view, blocks, at(3, 0, 4));
-		lookAtFloor(targets.getFirst());
-		context.waitTicks(10);
-		HardServer.trouble = trouble;
-		context.waitTicks(10);
-		context.getInput().holdKey(GLFW.GLFW_KEY_U);
-		for (BlockPos target : targets) {
-			for (int i = 0; onServer(target).isAir(); i++) {
-				if (i % 10 == 0) {
-					// Again, because the camera may still be on its way back from the last block.
-					lookAtFloor(target);
-				}
-				check(i < 600, trouble + ", " + view + ", row: no block at " + target);
-				context.waitTick();
-			}
-		}
-		context.getInput().releaseKey(GLFW.GLFW_KEY_U);
-		context.waitTicks(60);
-		for (int x = 0; x < row.size(); x++) {
-			check(onServer(targets.get(x)) == state(row.get(x)), trouble + ", " + view + ", row: " + row.get(x) + " became " + onServer(targets.get(x)));
-		}
-		check(blocksAround(targets.get(2)) == row.size(), trouble + ", " + view + ", row has " + blocksAround(targets.get(2)) + " blocks");
+		blocks.put(first, firstBlock);
+		blocks.put(second, secondBlock);
+		return blocks;
 	}
 
-	private List<BlockPos> prepare(Config.View view, Map<BlockPos, String> blocks, BlockPos stand) {
+	/** Shows the schematic with air around the blocks, and gives their items, with dirt in the hand. Returns where the blocks belong. */
+	private List<BlockPos> prepare(Map<BlockPos, String> blocks, BlockPos stand) {
 		HardServer.trouble = HardServer.Trouble.NONE;
 		fresh();
 		Map<BlockPos, String> all = new LinkedHashMap<>(blocks);
 		all.put(at(8, 3, 6), "air");
-		place("trouble", all, at(nextX, GROUND, 0));
-		command("clear @a");
-		int slot = 0;
-		for (String item : blocks.values().stream().map(block -> block.replaceFirst("\\[.*", "")).distinct().toList()) {
-			command("item replace entity @a hotbar." + slot++ + " with " + item + " 16");
+		place("easy", all, at(nextX, GROUND, 0));
+		command("item replace entity @a hotbar.0 with dirt 5");
+		int slot = 1;
+		for (String block : blocks.values().stream().map(block -> block.replaceFirst("\\[.*", "")).distinct().toList()) {
+			command("item replace entity @a hotbar." + slot++ + " with " + (block.equals("water") ? "water_bucket" : block + " 9"));
 		}
-		teleport(at(nextX + stand.getX(), GROUND, stand.getZ()));
+		teleport(at(nextX, GROUND, 0).offset(stand));
 		context.runOnClient(mc -> {
 			AutoBuild.config().easyPlace.set(true);
-			AutoBuild.config().easyView.set(view);
 			AutoBuild.config().debug.set(true);
 			mc.player.getInventory().setSelectedSlot(0);
+			mc.gui.setOverlayMessage(Component.empty(), false);
 		});
-		List<BlockPos> targets = blocks.keySet().stream().map(pos -> at(nextX + pos.getX(), GROUND, pos.getZ())).toList();
+		List<BlockPos> targets = blocks.keySet().stream().map(pos -> pos.offset(nextX, GROUND, 0)).toList();
 		waitFor(() -> context.computeOnClient(mc -> !SchematicWorldHandler.getSchematicWorld().getBlockState(targets.getLast()).isAir()), "preview");
-		context.waitTicks(10);
+		context.waitTicks(5);
 		return targets;
 	}
 
-	private void lookAtFloor(BlockPos pos) {
+	private void lookAt(Vec3 point) {
 		context.runOnClient(mc -> {
-			Vec3 look = Vec3.atBottomCenterOf(pos).subtract(mc.player.getEyePosition());
+			Vec3 look = point.subtract(mc.player.getEyePosition());
 			mc.player.setYRot(Clicks.yaw(look));
 			mc.player.setXRot(Clicks.pitch(look));
+			easyYaw = mc.player.getYRot();
+			easyPitch = mc.player.getXRot();
+			moved = 0;
 		});
 	}
 
-	private int blocksAround(BlockPos pos) {
-		return server.computeOnServer(s -> (int) BlockPos.betweenClosedStream(pos.offset(-4, 0, -2), pos.offset(5, 2, 4))
-			.filter(near -> !s.overworld().getBlockState(near).isAir()).count());
-	}
-
-	private void easy(String wanted, BlockPos stand, String expected) {
-		fresh();
-		BlockPos target = at(nextX + 1, GROUND, 1);
-		place("easy", Map.of(at(1, 0, 1), wanted, at(4, 3, 4), "air"), at(nextX, GROUND, 0));
-		// Something else in the hand, the right block in the inventory.
-		command("item replace entity @a hotbar.0 with dirt 5");
-		command("item replace entity @a hotbar.3 with " + wanted.replaceFirst("\\[.*", "") + " 5");
-		if (wanted.startsWith("hopper")) {
-			command("item replace entity @a hotbar.0 with hopper 5");
+	/** These blocks and no others, the camera where the player left it, and a server that knows this view. */
+	private void checkEasy(String what, List<BlockPos> targets, List<String> expected) {
+		for (int i = 0; i < targets.size(); i++) {
+			check(onServer(targets.get(i)).equals(state(expected.get(i))), what + " gave " + onServer(targets.get(i)) + ", " + overlay());
+			BlockPos pos = targets.get(i);
+			check(context.computeOnClient(mc -> mc.level.getBlockState(pos)).equals(onServer(pos)), what + ": the client sees another block");
 		}
-		teleport(at(nextX, GROUND, 0).offset(stand));
-		context.runOnClient(mc -> AutoBuild.config().easyPlace.set(true));
-		waitFor(() -> context.computeOnClient(mc -> SchematicWorldHandler.getSchematicWorld().getBlockState(target) == state(wanted)), "preview of " + wanted);
-		// The player turns around and presses at once, before the server knows the new view.
-		context.runOnClient(mc -> mc.player.setYRot(Clicks.yaw(mc.player.getEyePosition().subtract(Vec3.atBottomCenterOf(target)))));
-		context.waitTicks(5);
-		context.runOnClient(mc -> {
-			Vec3 look = Vec3.atBottomCenterOf(target).subtract(mc.player.getEyePosition());
-			mc.player.setYRot(Clicks.yaw(look));
-			mc.player.setXRot(Clicks.pitch(look));
-			lastYaw = mc.player.getYRot();
-			mc.player.getInventory().setSelectedSlot(0);
+		BlockPos corner = at(nextX, GROUND, 0);
+		long found = server.computeOnServer(s -> BlockPos.betweenClosedStream(corner, corner.offset(8, 3, 6)).map(s.overworld()::getBlockState)
+			.filter(state -> !state.isAir() && (!(state.getBlock() instanceof LiquidBlock) || state.getFluidState().isSource())).count());
+		check(found == expected.stream().filter(block -> !block.equals("air")).count(), what + " gave " + found + " blocks");
+		check(moved == 0, what + " moved the camera by " + moved + " degrees");
+		float[] view = server.computeOnServer(s -> {
+			var player = s.getPlayerList().getPlayers().getFirst();
+			return new float[] {player.getYRot(), player.getXRot()};
 		});
-		float yaw = context.computeOnClient(mc -> mc.player.getYRot());
-		moved = 0;
-		easyYaw = yaw;
-		easyPitch = context.computeOnClient(mc -> mc.player.getXRot());
-		context.getInput().pressKey(GLFW.GLFW_KEY_U);
-		if (!expected.equals("air")) {
-			waitFor(() -> !onServer(target).isAir(), "easy place of " + wanted);
-		}
-		context.waitTicks(40);
-		check(onServer(target) == state(expected), "easy place of " + wanted + " gave " + onServer(target));
-		check(context.computeOnClient(mc -> Math.abs(Mth.wrapDegrees(mc.player.getYRot() - yaw))) < 2, "the view did not turn back after " + wanted);
-		int others = server.computeOnServer(s -> (int) BlockPos.betweenClosedStream(target.offset(-1, 0, -1), target.offset(3, 2, 3))
-			.filter(pos -> !pos.equals(target) && !s.overworld().getBlockState(pos).isAir()).count());
-		check(others == 0, "easy place of " + wanted + " put " + others + " other blocks");
-		System.out.println("CHECKED easy place of " + wanted + ": " + onServer(target) + ", camera moved " + moved);
+		check(Math.abs(Mth.wrapDegrees(view[0] - easyYaw)) < 0.01 && Math.abs(view[1] - easyPitch) < 0.01, what + ": the server still has the view " + view[0] + " / " + view[1]);
+		System.out.println("CHECKED easy place: " + what);
 	}
 
 	/** Gaps of two, three and one block, the last one upwards, over a hole that nobody gets out of. */
@@ -1404,7 +1476,7 @@ public final class BuildTest implements FabricClientGameTest {
 			compare(placement);
 			useKey(true);
 			for (Direction side : Direction.values()) {
-				easy("piston[facing=" + side.getName() + "]", at(3, 0, 1), "piston[facing=" + side.getName() + "]");
+				easy("piston[facing=" + side.getName() + "]");
 			}
 			useKey(false);
 			suppliesOnServer("plain names");

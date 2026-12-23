@@ -5,4 +5,3 @@ accessible field com/mojang/blaze3d/platform/FramerateLimitTracker latestInputTi
 accessible field net/minecraft/client/player/LocalPlayer yRotLast F
 accessible field net/minecraft/client/player/LocalPlayer xRotLast F
 accessible method net/minecraft/client/multiplayer/ClientLevel getBlockStatePredictionHandler ()Lnet/minecraft/client/multiplayer/prediction/BlockStatePredictionHandler;
-accessible field net/minecraft/client/multiplayer/prediction/BlockStatePredictionHandler serverVerifiedStates Lit/unimi/dsi/fastutil/longs/Long2ObjectOpenHashMap;

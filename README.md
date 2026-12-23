@@ -14,7 +14,7 @@ You need Java 21 and these mods for 1.21.11 in your `mods` folder:
 | Fabric API | 0.141.7+1.21.11 | Keys, HUD, tick events |
 | Litematica | 0.26.17 | Loads schematics and shows them in the world |
 | MaLiLib | 0.27.21 | Litematica needs it |
-| `autobuild-1.5.1.jar` | | This mod |
+| `autobuild-1.6.0.jar` | | This mod |
 
 The server needs nothing.
 
@@ -48,26 +48,21 @@ It swims across water. If it falls or gets pushed, it looks for a new way from t
 
 ### Easy place
 
-Off until you turn it on. While no build is running, look at a missing block of the schematic and press use. The mod takes the right item from your inventory and places it the way the schematic has it, wherever you stand and look. You can look down and place an upside-down piston. That covers pistons, observers, dispensers, stairs, logs and all other blocks with a direction, except hoppers: those are left to you.
+One switch in the menu (`B`), off until you turn it on. While no build is running, your own clicks then follow the schematic. Click where the block belongs, as you always do:
 
-If a small turn of the camera gives the right direction, it turns you, clicks, and turns back. If not, your camera stays. The mod then tells the server for a moment that you look the way the block needs, clicks, and your real view follows once the server has answered. It clicks a block next to the free space that you can see. If none of them fits, it clicks the free space itself, like Litematica's Easy Place.
+- **Right item:** it takes the item from your inventory.
+- **Right direction:** pistons, observers, dispensers, stairs, repeaters, signs and all others turn the way the schematic has them, wherever you look. Your camera stays still. Hoppers go where you click them.
+- **Settings:** repeater delay, comparator mode, notes, levers and open doors, gates and trapdoors are set right after placing. A planned water block or waterlogging takes your water bucket. When you open a crafter, its slots are closed as planned.
+- **Chests and other blocks that open:** it crouches for you when something belongs against them. If nothing does, they open as usual.
+- **Mistakes:** clicks that would place something the schematic does not have there are refused. So are clicks on a repeater or door that is already right.
 
-On a server this can be noticed: for a moment the view and the click do not match. Nothing hides that, and an anti-cheat may undo the block or flag you. Only use it where the rules allow it. In single player it does not matter.
+**Crouch** to place by hand: it still takes the right item, but refuses and turns nothing. Food, pearls, bows and the like work as always. Only the parts of the schematic that Litematica shows count.
 
-**Some servers only take a click on a block that you really look at.** There, "from anywhere" is not possible: an upside-down piston needs you to stand lower and look up at it, just as by hand. The server decides that, and the mod does not try to get around it. After two refused blocks it changes to Real clicks, and tells you where to stand or where to look for each block that does not fit from your spot.
+Where you click still matters for blocks that depend on it: logs, top slabs, upside-down stairs, torches, ladders. If no view gives the right block for your click, the mod says so. Click another side or half then.
 
-On a server, easy place checks each block with a direction after the click. If it faces the wrong way, the mod tells you in chat and changes **Easy place on servers** to the next step. Break the block and press use again. You can also choose the step yourself:
+**What the server sees:** for a block that your own view does not turn right, the game's own movement packets tell the server for 0.2 seconds that you look the way the block needs. Then comes the click, and your real view again. You stand still for that moment. Nothing hides this. An anti-cheat may take the block back or flag you, and the mod does not try to get around that. Blocks that fit your own view are not affected. In single player it does not matter.
 
-| Easy place on servers | What happens |
-|---|---|
-| Quick (default) | Only the server is told the view, about a quarter of a second before the click |
-| Slow | The same, but it waits longer. For servers that notice a new view late |
-| Turn camera | Your camera really turns, for servers that undo a sudden view change |
-| Real clicks | Only places what you could place by hand from where you stand, and otherwise tells you where to stand or look. For servers that take the block back |
-
-The step counts for every server until you change it. Refused and wrong blocks are noted as `Easy place` in `logs/latest.log`; with Debug on, every click is.
-
-It places nothing, and says why, when the block has nothing to hold on to, something is in the way, or it is out of reach. Blocks that touch no other block are left out too. While you ride something, only the small camera turn works. If your hand holds something that is not a block, use works as always.
+It works like the easy place ("Litematica tweak") of the Pawly client, but the code is written anew.
 
 ### Food, supplies and homes
 
@@ -128,11 +123,10 @@ Both change the game's own settings only while a build runs, and put them back a
 | Different in the world: N | The mod never breaks blocks. Remove them yourself |
 | The server undid the last 3 blocks | The area may be protected, or automation is blocked. If items look gone afterwards, move a stack in your inventory: the server then sends the real contents |
 | Turn off Easy Place in Litematica first | Litematica's own Easy Place changes what a click does |
-| The server turned this block the wrong way | Break it and press use again. Easy place has already changed to the next step, see [Easy place](#easy-place) |
-| The server took this block back | Press use once more. You may also not be allowed to build there |
-| It seems to take only clicks on what you really look at | Easy place has changed to Real clicks. Follow the hint above the hotbar, see [Easy place](#easy-place). If you just were in a protected area, set it back to Quick |
-| This block only faces the right way when you ... | Stand and look as it says, then press use |
-| The server did not take the right view in time | Something keeps turning you, such as the server or another mod. Try again, or choose another step |
+| This block does not fit with this click | Click another side or half of a block, or something is in the way. See [Easy place](#easy-place) |
+| The schematic has nothing to place here | Easy place refused the click. Crouch to do it anyway, or turn it off |
+| The server turned this block another way | The server may be slow. Break it and click again |
+| The server took this block back | You may not be allowed to build there, or the server only takes clicks on what you really look at. Then stand and look so that the block turns right by itself |
 
 ## How blocks get the right direction
 
@@ -190,7 +184,7 @@ Litematica and MaLiLib come from `https://masa.dy.fi/maven/sakura-ryoko`.
 | `Clicks` | Finds the spot, rotation and crouch for a block |
 | `Targets` | Picks the next block and where to stand |
 | `PathSearch`, `WorldGround`, `Walker` | Finding a way, then walking, sprinting, swimming and jumping |
-| `EasyPlace`, `mixin/` | Blocks that you place yourself, and the view that the server is told for them |
+| `EasyPlace`, `mixin/` | Your own clicks, checked against the schematic, and the view that the server is told for them |
 | `Aim`, `Keys`, `Stock` | Camera, keys, inventory |
 | `Supplier`, `Market`, `Junk` | Orders, auction house and `/sell`, prices, what may be sold |
 | `Menus`, `Typing` | Closing menus, typing commands |

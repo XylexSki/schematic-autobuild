@@ -270,11 +270,13 @@ public final class Clicks {
 		return true;
 	}
 
-	static void use(LocalPlayer player, BlockHitResult hit) {
-		if (Minecraft.getInstance().gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit) instanceof InteractionResult.Success success
-			&& success.swingSource() == InteractionResult.SwingSource.CLIENT) {
+	/** False when neither the block nor the item did anything. */
+	static boolean use(LocalPlayer player, BlockHitResult hit) {
+		InteractionResult result = Minecraft.getInstance().gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit);
+		if (result instanceof InteractionResult.Success success && success.swingSource() == InteractionResult.SwingSource.CLIENT) {
 			player.swing(InteractionHand.MAIN_HAND);
 		}
+		return result.consumesAction();
 	}
 
 	/** No click can put a block here. */

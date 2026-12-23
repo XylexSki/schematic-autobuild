@@ -5,6 +5,7 @@ import java.util.Deque;
 import java.util.Random;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
+import java.util.stream.IntStream;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.player.LocalPlayer;
@@ -116,6 +117,39 @@ final class Stock {
 			select(player, free);
 		}
 		return false;
+	}
+
+	/** Takes the item into the hand at once, without a screen. False when it is missing, or when the player walks and it is not in the hotbar. */
+	boolean grab(LocalPlayer player, Item item) {
+		Inventory inventory = player.getInventory();
+		int slot = player.getMainHandItem().is(item) ? inventory.getSelectedSlot() : find(player, stack -> stack.is(item));
+		if (slot < 0 && player.hasInfiniteMaterials()) {
+			slot = slotToFill(inventory);
+			inventory.setItem(slot, new ItemStack(item));
+			mc.gameMode.handleCreativeModeItemAdd(new ItemStack(item), InventoryMenu.USE_ROW_SLOT_START + slot);
+		} else if (slot >= HOTBAR) {
+			if (player.input.getMoveVector().lengthSquared() > 0 || player.input.keyPresses.jump()) {
+				return false;
+			}
+			int free = slotToFill(inventory);
+			click(player, slot, free, ClickType.SWAP);
+			slot = free;
+		}
+		if (slot >= 0) {
+			inventory.setSelectedSlot(slot);
+		}
+		return slot >= 0;
+	}
+
+	/** Changes to another hotbar slot and back, as Pawly does before it clicks with another view. */
+	void showAgain(LocalPlayer player) {
+		Inventory inventory = player.getInventory();
+		int slot = inventory.getSelectedSlot();
+		mc.gameMode.ensureHasSentCarriedItem();
+		inventory.setSelectedSlot(IntStream.range(0, HOTBAR).filter(other -> !inventory.getItem(other).is(inventory.getItem(slot).getItem())).findFirst().orElse((slot + 1) % HOTBAR));
+		mc.gameMode.ensureHasSentCarriedItem();
+		inventory.setSelectedSlot(slot);
+		mc.gameMode.ensureHasSentCarriedItem();
 	}
 
 	/** Refills an empty off hand. Returns true when it started. */

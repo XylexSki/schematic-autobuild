@@ -357,7 +357,7 @@ public final class Builder {
 	public void corrected(boolean turns) {
 		mc.player.yRotLast = mc.player.getYRot();
 		mc.player.xRotLast = mc.player.getXRot();
-		easyPlace.stop();
+		easyPlace.cancel();
 		if (turns) {
 			// Goes on from the new view.
 			aim.stop();

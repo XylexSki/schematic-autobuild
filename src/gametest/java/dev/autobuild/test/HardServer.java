@@ -6,6 +6,7 @@ import io.netty.channel.ChannelInboundHandlerAdapter;
 import java.util.ArrayDeque;
 import java.util.Queue;
 import java.util.Random;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
@@ -30,6 +31,8 @@ final class HardServer {
 	}
 
 	static volatile Trouble trouble = Trouble.NONE;
+	/** All that the player sent. */
+	static final Queue<Object> PACKETS = new ConcurrentLinkedQueue<>();
 
 	private HardServer() {
 	}
@@ -73,6 +76,7 @@ final class HardServer {
 
 		@Override
 		public void channelRead(ChannelHandlerContext context, Object packet) {
+			PACKETS.add(packet);
 			long now = System.nanoTime();
 			long wait = trouble == Trouble.LAG ? TimeUnit.MILLISECONDS.toNanos(80 + random.nextInt(150)) : 0;
 			last = Math.max(last, now + wait);

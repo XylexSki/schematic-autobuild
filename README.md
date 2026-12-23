@@ -2,7 +2,7 @@
 
 A client-side Fabric mod for Minecraft **1.21.11**. It builds the Litematica schematic you are standing in: it walks, aims, picks the item and clicks, like a player would.
 
-> **Only use it in single player, or on servers whose rules clearly allow automatic building.** On a server the mod asks you to confirm this before the first build. It does not hide itself and it has no anti-cheat bypasses. Auto and Printer only send what a normal player would. [Easy place](#easy-place) can tell the server another view than the one on your screen. The smooth movement is there to look natural, not to get past a server's checks. Buying and homes are automation too: check the rules for them as well.
+> **Only use it in single player, or on servers whose rules clearly allow automatic building.** On a server the mod asks you to confirm this before the first build. It does not hide itself. Auto and Printer only send what a normal player would and have no anti-cheat bypasses. [Easy place](#easy-place) is different: to turn a block, it follows the "block facing bypass" of the Pawly client, which tells the server another view than the one on your screen. The smooth movement is there to look natural, not to get past a server's checks. Buying and homes are automation too: check the rules for them as well.
 
 ## Install
 
@@ -14,7 +14,7 @@ You need Java 21 and these mods for 1.21.11 in your `mods` folder:
 | Fabric API | 0.141.7+1.21.11 | Keys, HUD, tick events |
 | Litematica | 0.26.17 | Loads schematics and shows them in the world |
 | MaLiLib | 0.27.21 | Litematica needs it |
-| `autobuild-1.6.0.jar` | | This mod |
+| `autobuild-1.7.0.jar` | | This mod |
 
 The server needs nothing.
 
@@ -50,7 +50,7 @@ It swims across water. If it falls or gets pushed, it looks for a new way from t
 
 One switch in the menu (`B`), off until you turn it on. While no build is running, your own clicks then follow the schematic. Click where the block belongs, as you always do:
 
-- **Right item:** it takes the item from your inventory.
+- **Right item:** it takes the item from your inventory at once, without opening it. If the item is not in your hotbar, stand still for the click.
 - **Right direction:** pistons, observers, dispensers, stairs, repeaters, signs and all others turn the way the schematic has them, wherever you look. Your camera stays still. Hoppers go where you click them.
 - **Settings:** repeater delay, comparator mode, notes, levers and open doors, gates and trapdoors are set right after placing. A planned water block or waterlogging takes your water bucket. When you open a crafter, its slots are closed as planned.
 - **Chests and other blocks that open:** it crouches for you when something belongs against them. If nothing does, they open as usual.
@@ -60,9 +60,14 @@ One switch in the menu (`B`), off until you turn it on. While no build is runnin
 
 Where you click still matters for blocks that depend on it: logs, top slabs, upside-down stairs, torches, ladders. If no view gives the right block for your click, the mod says so. Click another side or half then.
 
-**What the server sees:** for a block that your own view does not turn right, the game's own movement packets tell the server for 0.2 seconds that you look the way the block needs. Then comes the click, and your real view again. You stand still for that moment. Nothing hides this. An anti-cheat may take the block back or flag you, and the mod does not try to get around that. Blocks that fit your own view are not affected. In single player it does not matter.
+**What the server sees.** A block that your own view already turns right is clicked at once, like any other. For the rest, the steps are those of the Pawly client's "block facing bypass":
 
-It works like the easy place ("Litematica tweak") of the Pawly client, but the code is written anew.
+1. You stand still. Your walking keys pause until the click is done, and nothing happens while you still slide or fall.
+2. The server is told that you look at the block you clicked, and one tick later that you look the way the new block needs.
+3. One tick after that (four for sideways pistons, observers and the like, because the server turns your head later than your view), your hotbar changes to another slot and back, and the click is sent.
+4. The server is told that you look at the clicked block again, and then your real view.
+
+It all takes about 0.2 to 0.3 seconds. The code is written anew, only the steps are Pawly's. An anti-cheat may still take the block back or flag you. In single player it does not matter.
 
 ### Food, supplies and homes
 
@@ -125,7 +130,9 @@ Both change the game's own settings only while a build runs, and put them back a
 | Turn off Easy Place in Litematica first | Litematica's own Easy Place changes what a click does |
 | This block does not fit with this click | Click another side or half of a block, or something is in the way. See [Easy place](#easy-place) |
 | The schematic has nothing to place here | Easy place refused the click. Crouch to do it anyway, or turn it off |
-| The server turned this block another way | The server may be slow. Break it and click again |
+| The server turned this block another way | The turn and the click reached the server at the same moment, which can happen on a very slow server. Break it and click again |
+| Stand still on the ground to place this block | You were falling, sliding or pushed for 2 seconds. Click again when you stand |
+| Stop walking to take ... out of your inventory | The item is not in your hotbar. Stand still for the click, or put it in the hotbar |
 | The server took this block back | You may not be allowed to build there, or the server only takes clicks on what you really look at. Then stand and look so that the block turns right by itself |
 
 ## How blocks get the right direction

@@ -53,8 +53,13 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ServerboundClientTickEndPacket;
+import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
+import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
+import net.minecraft.network.protocol.game.ServerboundUseItemOnPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.PackType;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.effect.MobEffects;
@@ -1002,7 +1007,7 @@ public final class BuildTest implements FabricClientGameTest {
 		press();
 		context.waitTicks(10);
 		context.getInput().releaseKey(GLFW.GLFW_KEY_LEFT_SHIFT);
-		check(onServer(beside).is(Blocks.DIRT), "crouching gave " + onServer(beside));
+		check(onServer(beside).is(BlockTags.DIRT), "crouching gave " + onServer(beside));
 
 		// Food is eaten, not swapped for a block. Without the item, nothing happens.
 		target = prepare(Map.of(at(1, 0, 1), "stone"), at(3, 0, 1)).getFirst();
@@ -1020,11 +1025,13 @@ public final class BuildTest implements FabricClientGameTest {
 
 		// Off: the game places what is in the hand.
 		target = prepare(Map.of(at(1, 0, 1), "piston[facing=down]"), at(3, 0, 1)).getFirst();
-		context.runOnClient(mc -> AutoBuild.config().easyPlace.set(false));
+		// The switch in the menu, as the player uses it.
+		easyPlaceInMenu(false);
 		lookAt(Vec3.atBottomCenterOf(target));
 		press();
 		context.waitTicks(10);
-		check(onServer(target).is(Blocks.DIRT), "off: " + onServer(target));
+		check(onServer(target).is(BlockTags.DIRT), "off: " + onServer(target));
+		easyPlaceInMenu(true);
 
 		// Against a chest it crouches. With nothing to place there, the chest opens.
 		List<BlockPos> both = prepare(blocks(at(1, 0, 1), "chest[facing=east]", at(1, 1, 1), "observer[facing=down]"), at(3, 0, 1));
@@ -1049,13 +1056,15 @@ public final class BuildTest implements FabricClientGameTest {
 		}
 		checkEasy("clicked repeater", List.of(target), List.of("repeater[facing=north,delay=2]"));
 
-		// One click on a repeater that already stands sets it.
+		// A repeater that already stands is set by the game's own clicks.
 		target = prepare(Map.of(at(1, 0, 1), "repeater[facing=north,delay=4]"), at(3, 0, 1)).getFirst();
 		command("setblock " + text(target) + " repeater[facing=north]");
 		context.waitTicks(3);
 		lookAt(Vec3.atBottomCenterOf(target));
-		press();
-		context.waitTicks(30);
+		for (int i = 0; i < 5; i++) {
+			press();
+			context.waitTicks(7);
+		}
 		checkEasy("standing repeater", List.of(target), List.of("repeater[facing=north,delay=4]"));
 
 		// The second click brings the water, from the inventory.
@@ -1101,6 +1110,16 @@ public final class BuildTest implements FabricClientGameTest {
 		useKey(false);
 	}
 
+	private void easyPlaceInMenu(boolean on) {
+		context.getInput().pressKey(GLFW.GLFW_KEY_B);
+		context.waitTicks(3);
+		click("Easy place");
+		context.takeScreenshot("menu-easy-place-" + on);
+		context.getInput().pressKey(GLFW.GLFW_KEY_ESCAPE);
+		context.waitTicks(3);
+		check(AutoBuild.config().easyPlace.get() == on, "the menu did not switch easy place to " + on);
+	}
+
 	/** Easy place on a server that makes it hard. */
 	private void easyPlaceWith(HardServer.Trouble trouble) {
 		for (String wanted : List.of("piston[facing=down]", "piston[facing=west]", "observer[facing=east]", "oak_stairs[facing=south]", "repeater[facing=east,delay=4]")) {
@@ -1110,16 +1129,41 @@ public final class BuildTest implements FabricClientGameTest {
 				lookAt(Vec3.atBottomCenterOf(target));
 				HardServer.trouble = trouble;
 				context.waitTicks(10);
+				HardServer.PACKETS.clear();
 				for (int i = 0; i < clicks; i++) {
 					press();
 					context.waitTicks(3);
 				}
 				context.waitTicks(trouble == HardServer.Trouble.SLOW ? 80 : 40);
 				checkEasy(trouble + ", " + clicks + " clicks, " + wanted, List.of(target), List.of(wanted));
+				if (!wanted.startsWith("repeater")) {
+					// The player already looks the right way for that one.
+					checkSteps(wanted);
+				}
 			}
 		}
 		row(trouble);
 		System.out.println("PASSED trouble " + trouble);
+	}
+
+	/** The same steps as in the Pawly client: turned view, one tick, another hotbar slot and back, click, look at the clicked block. Sideways pistons and observers get four ticks. */
+	private void checkSteps(String wanted) {
+		List<String> steps = new ArrayList<>();
+		for (Object packet : HardServer.PACKETS) {
+			if (packet instanceof ServerboundMovePlayerPacket move && move.hasRotation()) {
+				boolean own = Math.abs(Mth.wrapDegrees(move.getYRot(0) - easyYaw)) < 0.01 && Math.abs(move.getXRot(0) - easyPitch) < 0.01;
+				steps.add(own ? "own" : "turned");
+			} else if (packet instanceof ServerboundSetCarriedItemPacket) {
+				steps.add("slot");
+			} else if (packet instanceof ServerboundUseItemOnPacket) {
+				steps.add("click");
+			} else if (packet instanceof ServerboundClientTickEndPacket) {
+				steps.add("tick");
+			}
+		}
+		String all = String.join(" ", steps);
+		String wait = wanted.equals("piston[facing=west]") || wanted.equals("observer[facing=east]") ? "tick tick tick tick" : "tick";
+		check(all.contains("turned " + wait + " slot slot click own tick"), wanted + " sent " + all);
 	}
 
 	/** Such a server decides itself. The player is told, and a block that needs no other view still works. */

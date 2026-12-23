@@ -6,6 +6,7 @@ import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
+import net.minecraft.client.player.LocalPlayer;
 import org.lwjgl.glfw.GLFW;
 
 /** Presses the player's own movement keys, and tells them apart from keys the player really holds. */
@@ -68,6 +69,11 @@ final class Keys {
 	boolean playerIsBusy(boolean mayWalk) {
 		return isHeld(options.keyAttack) || isHeld(options.keyUse) || !mayWalk && (isHeld(options.keyUp) || isHeld(options.keyDown)
 			|| isHeld(options.keyLeft) || isHeld(options.keyRight) || isHeld(options.keyJump) || isHeld(options.keyShift));
+	}
+
+	/** The player crouches, and not this class. */
+	boolean playerSneaks(LocalPlayer player) {
+		return options.toggleCrouch().get() ? player.isShiftKeyDown() : isHeld(options.keyShift);
 	}
 
 	private static boolean isHeld(KeyMapping mapping) {

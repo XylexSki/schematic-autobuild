@@ -2,7 +2,7 @@
   "required": true,
   "package": "dev.autobuild.mixin",
   "compatibilityLevel": "JAVA_21",
-  "client": ["LocalPlayerMixin"],
+  "client": ["ClientPacketListenerMixin", "LocalPlayerMixin"],
   "injectors": {
     "defaultRequire": 1
   }

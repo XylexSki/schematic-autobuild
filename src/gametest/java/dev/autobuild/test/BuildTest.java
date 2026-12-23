@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerContext;
@@ -99,6 +100,7 @@ public final class BuildTest implements FabricClientGameTest {
 			return InteractionResult.FAIL;
 		});
 		FakeMarket.register();
+		HardServer.register();
 		ClientTickEvents.END_CLIENT_TICK.register(this::watchCamera);
 		ClientTickEvents.END_CLIENT_TICK.register(this::watchView);
 		ClientTickEvents.END_CLIENT_TICK.register(mc -> moved = mc.player == null ? 0
@@ -170,6 +172,27 @@ public final class BuildTest implements FabricClientGameTest {
 			}
 			check(state() == State.OFF, "leaving the world must stop the build, but it is " + state());
 			System.out.println("PASSED stops after leaving the world");
+		}
+		if (only.isEmpty() || only.contains("trouble")) {
+			// Two halves can run side by side, each with its own port.
+			boolean second = only.contains("troubleB");
+			Properties port = new Properties();
+			port.setProperty("server-port", second ? "25566" : "25565");
+			try (TestDedicatedServerContext dedicated = context.worldBuilder().createServer(port); TestServerConnection connection = dedicated.connect()) {
+				server = dedicated;
+				connection.getClientWorld().waitForChunksRender();
+				server.runOnServer(s -> HardServer.addLag(s.getPlayerList().getPlayers().getFirst()));
+				command("gamemode creative @a");
+				context.runOnClient(mc -> AutoBuild.config().allowedServers.add(mc.getCurrentServer() == null ? "this server" : mc.getCurrentServer().ip));
+				useKey(true);
+				for (HardServer.Trouble trouble : HardServer.Trouble.values()) {
+					if (only.isEmpty() || only.equals("trouble") || trouble.ordinal() % 2 == (second ? 1 : 0)) {
+						easyPlaceWith(trouble);
+					}
+				}
+				HardServer.trouble = HardServer.Trouble.NONE;
+				useKey(false);
+			}
 		}
 		if (only.isEmpty() || only.contains("server")) {
 			try {
@@ -966,6 +989,125 @@ public final class BuildTest implements FabricClientGameTest {
 			mc.options.keyUse.setKey(onU ? InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_U) : mc.options.keyUse.getDefaultKey());
 			KeyMapping.resetMapping();
 		});
+	}
+
+	/** Easy place on a server that makes it hard. */
+	private void easyPlaceWith(HardServer.Trouble trouble) {
+		Config.View view = Config.View.QUICK;
+		if (trouble == HardServer.Trouble.REFUSED) {
+			clicks(trouble, view, "piston[facing=down]", 1, "air");
+			check(easyView() == Config.View.QUICK, "changed the setting although no block was turned");
+			return;
+		}
+		if (trouble == HardServer.Trouble.OLD_VIEW) {
+			// Nothing can know that before the first block.
+			clicks(trouble, view, "piston[facing=down]", 1, "piston[facing=east]");
+			check(easyView() == Config.View.SLOW, "stays with " + easyView());
+			view = Config.View.SLOW;
+		}
+		for (String wanted : List.of("piston[facing=down]", "piston[facing=west]", "observer[facing=east]", "oak_stairs[facing=south,half=top]")) {
+			clicks(trouble, view, wanted, 1, wanted);
+			clicks(trouble, view, wanted, 4, wanted);
+		}
+		row(trouble, view);
+		check(easyView() == (trouble == HardServer.Trouble.TURN_BACK ? Config.View.CAMERA : view), "changed to " + easyView());
+		if (trouble == HardServer.Trouble.NONE) {
+			row(trouble, Config.View.SLOW);
+			row(trouble, Config.View.CAMERA);
+			clicks(trouble, Config.View.REAL, "piston[facing=east]", 1, "piston[facing=east]");
+			clicks(trouble, Config.View.REAL, "piston[facing=down]", 2, "air");
+		}
+		System.out.println("PASSED trouble " + trouble);
+	}
+
+	private Config.View easyView() {
+		return context.computeOnClient(mc -> AutoBuild.config().easyView.get());
+	}
+
+	/** Clicks quickly on one block, from the east. */
+	private void clicks(HardServer.Trouble trouble, Config.View view, String wanted, int clicks, String expected) {
+		String what = trouble + ", " + view + ", " + clicks + " clicks, " + wanted;
+		BlockPos target = prepare(view, Map.of(at(1, 0, 1), wanted), at(3, 0, 1)).getFirst();
+		lookAtFloor(target);
+		context.waitTicks(10);
+		HardServer.trouble = trouble;
+		context.waitTicks(10);
+		for (int i = 0; i < clicks; i++) {
+			context.getInput().pressKey(GLFW.GLFW_KEY_U);
+			context.waitTicks(3);
+		}
+		context.waitTicks(60);
+		check(onServer(target) == state(expected), what + " gave " + onServer(target));
+		check(blocksAround(target) == (expected.equals("air") ? 0 : 1), what + " gave " + blocksAround(target) + " blocks");
+	}
+
+	/** Holds the key and looks from block to block. The second and fourth already are right for the player's own view. */
+	private void row(HardServer.Trouble trouble, Config.View view) {
+		List<String> row = List.of("piston[facing=down]", "piston[facing=south]", "piston[facing=west]", "piston[facing=south]", "oak_stairs[facing=south,half=top]",
+			"observer[facing=east]");
+		Map<BlockPos, String> blocks = new LinkedHashMap<>();
+		for (int x = 0; x < row.size(); x++) {
+			blocks.put(at(x, 0, 1), row.get(x));
+		}
+		List<BlockPos> targets = prepare(view, blocks, at(3, 0, 4));
+		lookAtFloor(targets.getFirst());
+		context.waitTicks(10);
+		HardServer.trouble = trouble;
+		context.waitTicks(10);
+		context.getInput().holdKey(GLFW.GLFW_KEY_U);
+		for (BlockPos target : targets) {
+			for (int i = 0; onServer(target).isAir(); i++) {
+				if (i % 10 == 0) {
+					// Again, because the camera may still be on its way back from the last block.
+					lookAtFloor(target);
+				}
+				check(i < 600, trouble + ", " + view + ", row: no block at " + target);
+				context.waitTick();
+			}
+		}
+		context.getInput().releaseKey(GLFW.GLFW_KEY_U);
+		context.waitTicks(60);
+		for (int x = 0; x < row.size(); x++) {
+			check(onServer(targets.get(x)) == state(row.get(x)), trouble + ", " + view + ", row: " + row.get(x) + " became " + onServer(targets.get(x)));
+		}
+		check(blocksAround(targets.get(2)) == row.size(), trouble + ", " + view + ", row has " + blocksAround(targets.get(2)) + " blocks");
+	}
+
+	private List<BlockPos> prepare(Config.View view, Map<BlockPos, String> blocks, BlockPos stand) {
+		HardServer.trouble = HardServer.Trouble.NONE;
+		fresh();
+		Map<BlockPos, String> all = new LinkedHashMap<>(blocks);
+		all.put(at(8, 3, 6), "air");
+		place("trouble", all, at(nextX, GROUND, 0));
+		command("clear @a");
+		int slot = 0;
+		for (String item : blocks.values().stream().map(block -> block.replaceFirst("\\[.*", "")).distinct().toList()) {
+			command("item replace entity @a hotbar." + slot++ + " with " + item + " 16");
+		}
+		teleport(at(nextX + stand.getX(), GROUND, stand.getZ()));
+		context.runOnClient(mc -> {
+			AutoBuild.config().easyPlace.set(true);
+			AutoBuild.config().easyView.set(view);
+			AutoBuild.config().debug.set(true);
+			mc.player.getInventory().setSelectedSlot(0);
+		});
+		List<BlockPos> targets = blocks.keySet().stream().map(pos -> at(nextX + pos.getX(), GROUND, pos.getZ())).toList();
+		waitFor(() -> context.computeOnClient(mc -> !SchematicWorldHandler.getSchematicWorld().getBlockState(targets.getLast()).isAir()), "preview");
+		context.waitTicks(10);
+		return targets;
+	}
+
+	private void lookAtFloor(BlockPos pos) {
+		context.runOnClient(mc -> {
+			Vec3 look = Vec3.atBottomCenterOf(pos).subtract(mc.player.getEyePosition());
+			mc.player.setYRot(Clicks.yaw(look));
+			mc.player.setXRot(Clicks.pitch(look));
+		});
+	}
+
+	private int blocksAround(BlockPos pos) {
+		return server.computeOnServer(s -> (int) BlockPos.betweenClosedStream(pos.offset(-4, 0, -2), pos.offset(5, 2, 4))
+			.filter(near -> !s.overworld().getBlockState(near).isAir()).count());
 	}
 
 	private void easy(String wanted, BlockPos stand, String expected) {

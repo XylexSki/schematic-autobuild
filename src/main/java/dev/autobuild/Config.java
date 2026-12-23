@@ -38,6 +38,22 @@ public final class Config {
 		}
 	}
 
+	/** How easy place gives a block a direction that the player's own view does not. Each one is safer than the one before. */
+	public enum View {
+		QUICK("Quick"), SLOW("Slow"), CAMERA("Turn camera"), REAL("Real clicks");
+
+		private final String text;
+
+		View(String text) {
+			this.text = text;
+		}
+
+		@Override
+		public String toString() {
+			return text;
+		}
+	}
+
 	public enum Food {
 		OFF("Off", null), STEAK("Steak", Items.COOKED_BEEF), GOLDEN_CARROT("Golden carrots", Items.GOLDEN_CARROT);
 
@@ -77,6 +93,10 @@ public final class Config {
 	public final Bool easyPlace = new Bool("easyPlace", "Easy place", false,
 		"While no build is running: look at a missing block of the schematic and press use. It takes the right item and places pistons, observers and other"
 			+ " blocks with a direction the right way, from anywhere. On servers an anti-cheat may notice that. Hoppers are left to you.");
+	public final Choice<View> easyView = new Choice<>("easyPlaceOnServers", "Easy place on servers", View.QUICK,
+		"How easy place turns a block when your own view does not fit. Quick and Slow only tell the server another view and leave your camera alone; Slow waits"
+			+ " longer. Turn camera really looks there. Real clicks only places what you could place by hand from here. It moves on by itself when the server"
+			+ " turns a block the wrong way.");
 	public final Bool teamwork = new Bool("teamwork", "Teamwork", false,
 		"Split each layer like a pizza between you and the players close to the build. You do your slice first, then help with the rest.");
 	public final Bool alwaysShift = new Bool("alwaysShift", "Always shift", true,
@@ -180,7 +200,7 @@ public final class Config {
 	public final Num commandDelay = Num.range("commandDelaySeconds", "Command delay (s)", 1, 2, 0.5, 5, 0.1,
 		"Time to type a whole command.");
 
-	public final List<Setting> all = List.of(mode, easyPlace, teamwork, alwaysShift, holdAim, holdAimTime, facingSpeed, stability, placeDelay, breaks,
+	public final List<Setting> all = List.of(mode, easyPlace, easyView, teamwork, alwaysShift, holdAim, holdAimTime, facingSpeed, stability, placeDelay, breaks,
 		blockCount, breakMinutes, ghostStop, ghostCount, aimSpeed, varyAim, smoothCamera, background, afk, afkFps, planTime, inputStop, openWait,
 		inventorySpeed, clickSwaps, hotbarDelay, speedPotion, sprint, jump, eagleLead, offhandTotem, autoEat, supplies, smartInventory, sell, useOrders,
 		orderWait, priceLimit, buyLimit, blockFamily, useHome, homeSlot, useBackup, backupSlot, layerFailsafe, layerFall, support, webhook, debug,
@@ -200,7 +220,9 @@ public final class Config {
 		boolean server = anySupplies && supplies.get() != Supplies.GIVE;
 		boolean auction = server || autoEat.get() != Food.OFF;
 		boolean homes = anySupplies && useHome.get();
-		if (setting == holdAimTime) {
+		if (setting == easyView) {
+			return easyPlace.get();
+		} else if (setting == holdAimTime) {
 			return holdAim.get();
 		} else if (setting == blockCount || setting == breakMinutes) {
 			return breaks.get();

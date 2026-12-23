@@ -64,11 +64,16 @@ final class Keys {
 
 	/** The player holds the use key, or pressed it since the last tick. */
 	boolean takeUse() {
-		boolean used = isHeld(options.keyUse);
+		return takeClicks() | isHeld(options.keyUse);
+	}
+
+	/** The player pressed the use key since the last tick. The game does not see these clicks any more. */
+	boolean takeClicks() {
+		boolean clicked = false;
 		while (options.keyUse.consumeClick()) {
-			used = true;
+			clicked = true;
 		}
-		return used;
+		return clicked;
 	}
 
 	private static boolean isHeld(KeyMapping mapping) {

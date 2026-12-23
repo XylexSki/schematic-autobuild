@@ -31,8 +31,8 @@ public final class Aim {
 	private double picked;
 	private double speed;
 	private double bend;
-	private float sentYaw;
-	private float sentPitch;
+	private float lastYaw;
+	private float lastPitch;
 	private int held;
 
 	public Aim(Config config, Random random) {
@@ -48,9 +48,11 @@ public final class Aim {
 		} else {
 			speed = 0;
 		}
-		held = player.getYRot() == sentYaw && player.getXRot() == sentPitch ? held + 1 : 0;
-		sentYaw = player.getYRot();
-		sentPitch = player.getXRot();
+		// The rotation that was really sent last. A rider sends it another way, in every tick.
+		boolean riding = player.isPassenger();
+		held = player.getYRot() == (riding ? lastYaw : player.yRotLast) && player.getXRot() == (riding ? lastPitch : player.xRotLast) ? held + 1 : 0;
+		lastYaw = player.getYRot();
+		lastPitch = player.getXRot();
 	}
 
 	private static void set(LocalPlayer player, float yaw, float pitch) {

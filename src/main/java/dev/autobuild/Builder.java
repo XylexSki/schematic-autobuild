@@ -136,7 +136,7 @@ public final class Builder {
 		Typing typing = new Typing(config, random);
 		supplier = new Supplier(config, random, menus, typing, this::tell);
 		homes = new Homes(config, typing);
-		easyPlace = new EasyPlace(config, keys, aim, stock);
+		easyPlace = new EasyPlace(config, keys, aim, stock, message -> tell(message, true));
 	}
 
 	static int ticks(double ms) {
@@ -342,6 +342,28 @@ public final class Builder {
 	/** What the game has to tell the server as the player's view instead of the camera's, or null. */
 	public Vec2 view() {
 		return easyPlace.view();
+	}
+
+	/** The game's reply to a correction holds the view of the camera, but the game does not note that down. */
+	static void toldView(LocalPlayer player) {
+		player.yRotLast = player.getYRot();
+		player.xRotLast = player.getXRot();
+	}
+
+	/** The server corrects the player's position or view, and answer lets the game do that and reply. */
+	public void corrected(boolean turns, Runnable answer) {
+		if (easyPlace.view() == null || mc.player == null || mc.player.isPassenger()) {
+			answer.run();
+			if (mc.player != null) {
+				toldView(mc.player);
+			}
+			if (turns) {
+				// Goes on from the new view.
+				aim.stop();
+			}
+		} else {
+			easyPlace.corrected(mc.player, turns, answer);
+		}
 	}
 
 	public void tick() {

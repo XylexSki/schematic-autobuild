@@ -14,7 +14,7 @@ You need Java 21 and these mods for 1.21.11 in your `mods` folder:
 | Fabric API | 0.141.7+1.21.11 | Keys, HUD, tick events |
 | Litematica | 0.26.17 | Loads schematics and shows them in the world |
 | MaLiLib | 0.27.21 | Litematica needs it |
-| `autobuild-1.4.0.jar` | | This mod |
+| `autobuild-1.5.0.jar` | | This mod |
 
 The server needs nothing.
 
@@ -50,9 +50,20 @@ It swims across water. If it falls or gets pushed, it looks for a new way from t
 
 Off until you turn it on. While no build is running, look at a missing block of the schematic and press use. The mod takes the right item from your inventory and places it the way the schematic has it, wherever you stand and look. You can look down and place an upside-down piston. That covers pistons, observers, dispensers, stairs, logs and all other blocks with a direction, except hoppers: those are left to you.
 
-If a small turn of the camera gives the right direction, it turns you, clicks, and turns back. If not, your camera stays. The mod then tells the server for about a quarter of a second that you look the way the block needs, clicks, and your real view follows. It clicks a block next to the free space that you can see. If none of them fits, it clicks the free space itself, like Litematica's Easy Place.
+If a small turn of the camera gives the right direction, it turns you, clicks, and turns back. If not, your camera stays. The mod then tells the server for a moment that you look the way the block needs, clicks, and your real view follows once the server has answered. It clicks a block next to the free space that you can see. If none of them fits, it clicks the free space itself, like Litematica's Easy Place.
 
 On a server this can be noticed: for a moment the view and the click do not match. Nothing hides that, and an anti-cheat may undo the block or flag you. Only use it where the rules allow it. In single player it does not matter.
+
+On a server, easy place checks each block with a direction after the click. If it faces the wrong way, the mod tells you in chat and changes **Easy place on servers** to the next step. Break the block and press use again. You can also choose the step yourself:
+
+| Easy place on servers | What happens |
+|---|---|
+| Quick (default) | Only the server is told the view, about a quarter of a second before the click |
+| Slow | The same, but it waits longer. For servers that notice a new view late |
+| Turn camera | Your camera really turns, for servers that undo a sudden view change |
+| Real clicks | Only places what you could place by hand from where you stand, and otherwise tells you where to stand. For servers that take the block back |
+
+The step counts for every server until you change it. If blocks still face the wrong way, turn on Debug, place one, and look for the `Easy place` lines in `logs/latest.log`.
 
 It places nothing, and says why, when the block has nothing to hold on to, something is in the way, or it is out of reach. Blocks that touch no other block are left out too. While you ride something, only the small camera turn works. If your hand holds something that is not a block, use works as always.
 
@@ -115,6 +126,9 @@ Both change the game's own settings only while a build runs, and put them back a
 | Different in the world: N | The mod never breaks blocks. Remove them yourself |
 | The server undid the last 3 blocks | The area may be protected, or automation is blocked. If items look gone afterwards, move a stack in your inventory: the server then sends the real contents |
 | Turn off Easy Place in Litematica first | Litematica's own Easy Place changes what a click does |
+| The server turned this block the wrong way | Break it and press use again. Easy place has already changed to the next step, see [Easy place](#easy-place) |
+| The server took this block back 3 times | You may not be allowed to build there. If you are, set Easy place on servers to Real clicks |
+| The server did not take the right view in time | Something keeps turning you, such as the server or another mod. Try again, or choose another step |
 
 ## How blocks get the right direction
 

@@ -9,10 +9,19 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Random;
+import net.minecraft.SharedConstants;
+import net.minecraft.server.Bootstrap;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class SettingTest {
+	@BeforeAll
+	static void start() {
+		SharedConstants.tryDetectVersion();
+		Bootstrap.bootStrap();
+	}
+
 	@TempDir
 	Path dir;
 
@@ -94,9 +103,11 @@ class SettingTest {
 	@Test
 	void optionsShowOnlyWhileTheyDoSomething() {
 		Config config = new Config(dir);
-		List<Setting> hidden = List.of(config.holdAimTime, config.smartInventory, config.sell, config.useOrders, config.orderWait, config.priceLimit, config.buyLimit, config.blockFamily, config.useHome,
+		List<Setting> hidden = List.of(config.easyView, config.holdAimTime, config.smartInventory, config.sell, config.useOrders, config.orderWait, config.priceLimit, config.buyLimit, config.blockFamily, config.useHome,
 			config.homeSlot, config.useBackup, config.backupSlot, config.layerFailsafe, config.layerFall, config.commandDelay);
 		assertEquals(hidden, config.all.stream().filter(setting -> !config.isShown(setting)).toList());
+		config.easyPlace.set(true);
+		assertTrue(config.isShown(config.easyView));
 		config.breaks.set(false);
 		config.ghostStop.set(false);
 		assertFalse(config.isShown(config.blockCount) || config.isShown(config.breakMinutes) || config.isShown(config.ghostCount));

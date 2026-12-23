@@ -30,6 +30,8 @@ import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.gizmos.GizmoStyle;
+import net.minecraft.gizmos.Gizmos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Util;
 import net.minecraft.world.InteractionHand;
@@ -40,6 +42,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
@@ -73,6 +76,10 @@ public final class Builder {
 	private static final int CANNOT_EAT_TICKS = 200;
 	/** Without a key or the mouse for this long, nobody is watching. */
 	private static final int AFK_MS = 30_000;
+	/** The outline stays this long while the next block is being picked, or it would blink after every block. */
+	private static final int NEXT_TICKS = 10;
+	private static final int NEXT_COLOR = 0xFFFFFFFF;
+	private static final int WAY_COLOR = 0xFFFF3B3B;
 
 	private final Minecraft mc = Minecraft.getInstance();
 	private final Config config;
@@ -107,6 +114,9 @@ public final class Builder {
 	private Layer noClimb;
 	private int jobEnds;
 	private int clickAt;
+	/** The block with the outline. */
+	private Cell next;
+	private int nextUntil;
 	/** Hold aim: until then, only the next block with a direction may turn the camera. */
 	private int viewUntil;
 	private int holdUntil;
@@ -174,7 +184,6 @@ public final class Builder {
 		retryAt = 0;
 		recent.clear();
 		eatAt = 0;
-		working = null;
 		supplier.reset();
 		homes.reset();
 		menus.closeAll();
@@ -223,6 +232,13 @@ public final class Builder {
 				plan.cells.forEach(cell -> cell.helped = 0);
 			}
 			say("Building", false);
+			if (plan != null && Plan.placementsAt(mc.player.blockPosition()).contains(plan.placement)) {
+				startY = layerBelow(mc.player, plan.placement);
+				// shortcut: a new plan forgets which cheaper blocks Block family bought, carry Plan.swap over if that costs players money.
+				if (plan.layerAt(plan.placement.getOrigin().getY() + startY) != plan.firstLayer && makePlan(plan.placement)) {
+					tell("Auto Build goes on from layer " + plan.firstLayer + " of " + plan.layerCount, false);
+				}
+			}
 		}
 	}
 
@@ -391,11 +407,36 @@ public final class Builder {
 		if (state == State.RUNNING) {
 			try {
 				run(mc.player);
+				draw(mc.player);
 			} catch (RuntimeException e) {
 				AutoBuild.LOG.error("The build stopped because of a bug", e);
 				end("Stopped: internal error, see the game log", true);
 			}
 		}
+	}
+
+	/** Outlines the next block, with a line from the player's feet to it and the way there in red, all through walls. Only works inside a tick. */
+	private void draw(LocalPlayer player) {
+		if (state != State.RUNNING || !config.showNext.get() || mc.options.hideGui) {
+			return;
+		}
+		List<Vec3> way = walker.way();
+		if (job != null || !way.isEmpty()) {
+			next = job != null ? job.cell() : targets.farCell();
+			nextUntil = tick + NEXT_TICKS;
+		}
+		if (next == null || tick > nextUntil) {
+			return;
+		}
+		Vec3 feet = player.position().add(0, 0.1, 0);
+		Vec3 last = feet;
+		for (Vec3 spot : way) {
+			Vec3 to = spot.add(0, 0.1, 0);
+			Gizmos.line(last, to, WAY_COLOR, 3).setAlwaysOnTop();
+			last = to;
+		}
+		Gizmos.line(feet, Vec3.atCenterOf(next.pos), NEXT_COLOR, 2).setAlwaysOnTop();
+		Gizmos.cuboid(new AABB(next.pos).inflate(0.01), GizmoStyle.strokeAndFill(NEXT_COLOR, 2, 0x40FFFFFF)).setAlwaysOnTop();
 	}
 
 	/** AFK performance: draws fewer frames while the build runs and the player is away. */
@@ -513,8 +554,7 @@ public final class Builder {
 			retryAt = tick + RETRY_TICKS;
 			return findPlan(player);
 		}
-		// Printer mode builds what is in reach, on every layer.
-		startY = config.mode.get() == Mode.PRINTER ? Integer.MIN_VALUE / 2 : player.getOnPos().getY() - here.getFirst().getOrigin().getY();
+		startY = layerBelow(player, here.getFirst());
 		if (!makePlan(here.getFirst())) {
 			return false;
 		}
@@ -522,7 +562,20 @@ public final class Builder {
 		return true;
 	}
 
+	/** The layer the player stands on, also in the middle of a jump, counted from the origin. Printer mode builds what is in reach, on every layer. */
+	private int layerBelow(LocalPlayer player, SchematicPlacement placement) {
+		if (config.mode.get() == Mode.PRINTER) {
+			return Integer.MIN_VALUE / 2;
+		}
+		BlockPos pos = player.getOnPos();
+		while (pos.getY() > level.getMinY() && level.getBlockState(pos).getCollisionShape(level, pos).isEmpty() && level.getFluidState(pos).isEmpty()) {
+			pos = pos.below();
+		}
+		return pos.getY() - placement.getOrigin().getY();
+	}
+
 	private boolean makePlan(SchematicPlacement placement) {
+		working = null;
 		try {
 			plan = new Plan(placement, level, placement.getOrigin().getY() + startY);
 			supported = false;
@@ -832,14 +885,15 @@ public final class Builder {
 			}
 			return;
 		}
-		boolean exact = isFacing(cell) && !click.turned();
+		boolean facing = isFacing(cell);
+		boolean exact = facing && !click.turned();
 		if (!exact && tick < viewUntil) {
 			return;
 		}
 		int holdTicks = exact ? FACING_TICKS : 0;
-		boolean steady = still || !exact || !config.stability.get() || !walks(player);
+		boolean steady = still || !facing || !config.stability.get() || !walks(player);
 		if (click.jump() != null) {
-			jump(player, cell, click, exact, holdTicks, steady);
+			jump(player, cell, click, facing, holdTicks, steady);
 			return;
 		}
 		if (walks(player)) {
@@ -851,7 +905,7 @@ public final class Builder {
 			drop(0);
 			return;
 		}
-		if (aim.at(player, click, exact ? config.facingSpeed.lo() : 1, holdTicks) && steady && tick >= clickAt) {
+		if (aim.at(player, click, facing, holdTicks) && steady && tick >= clickAt) {
 			if (click.turned()) {
 				BlockState before = level.getBlockState(cell.pos);
 				turned = job;
@@ -867,8 +921,8 @@ public final class Builder {
 	}
 
 	/** Builds below the player's own feet, to get higher together with the wall. */
-	private void jump(LocalPlayer player, Cell cell, Click click, boolean exact, int holdTicks, boolean steady) {
-		aim.look(player, Clicks.yaw(click.jump()), Clicks.pitch(click.jump()), exact ? config.facingSpeed.lo() : 1);
+	private void jump(LocalPlayer player, Cell cell, Click click, boolean facing, int holdTicks, boolean steady) {
+		aim.look(player, Clicks.yaw(click.jump()), Clicks.pitch(click.jump()), facing);
 		boolean ready = aim.left(player) < 1 && aim.held() >= holdTicks && tick >= clickAt && player.getLastSentInput().shift() == click.sneak();
 		keys.walk(false, ready && steady && player.onGround(), click.sneak());
 		if (ready && player.getY() >= cell.pos.getY() + 1) {

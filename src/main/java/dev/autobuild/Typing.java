@@ -4,6 +4,7 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Random;
 import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.util.StringUtil;
 
@@ -34,6 +35,11 @@ final class Typing {
 
 	private void pause() {
 		wait = (int) Math.round(config.commandDelay.sample(random) * 20);
+	}
+
+	/** The player's own world has no commands of servers, such as /ah, unless a mod adds them. */
+	static boolean knows(LocalPlayer player, String command) {
+		return !Minecraft.getInstance().hasSingleplayerServer() || player.connection.getCommands().getRoot().getChild(command) != null;
 	}
 
 	/** Returns true while there is something left to type. */

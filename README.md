@@ -14,7 +14,7 @@ You need Java 21 and these mods for 1.21.11 in your `mods` folder:
 | Fabric API | 0.141.7+1.21.11 | Keys, HUD, tick events |
 | Litematica | 0.26.17 | Loads schematics and shows them in the world |
 | MaLiLib | 0.27.21 | Litematica needs it |
-| `autobuild-1.8.0.jar` | | This mod |
+| `autobuild-1.9.0.jar` | | This mod |
 
 The server needs nothing.
 
@@ -33,7 +33,11 @@ The server needs nothing.
 
 Change them in Options > Controls > Key Binds > AutoBuild.
 
-**Auto** starts on the schematic layer you stand on and builds upwards. Stand on the ground for the whole build, or on a finished layer to go on from there. Lower layers are left alone. To get up with the walls it jumps and puts wall blocks below itself. Doors and gates come last. **Printer** never walks: you move, it places what is in reach on every layer. In both modes the mod waits while you use attack, use or, in Auto, a walking key, and while a menu is open.
+**Auto** starts on the schematic layer you stand on and builds upwards, every time you press `H`, also after a pause. Stand on the ground for the whole build, or on a finished layer to go on from there. Lower layers are left alone until you press `H` down there. Only when you resume outside the schematic, it goes on where it was. To get up with the walls it jumps and puts wall blocks below itself. Doors and gates come last. **Printer** never walks: you move, it places what is in reach on every layer.
+
+**Next block:** a white outline and a white line from your feet show the block that comes next, also through walls. The way there is red. Turn it off with Show next block. F1 hides it too.
+
+In both modes the mod waits while you use attack, use or, in Auto, a walking key, and while a menu is open.
 
 ### Walking
 
@@ -79,9 +83,10 @@ All of this is **off** until you turn it on in the menu (`B`), because it spends
 
 | Option | What happens |
 |---|---|
-| Auto eat: Steak or Golden carrots | Eats at 7 of 10 food bars or less. When you have none, it types `/ah steak stack` or `/ah golden carrot stack` and clicks the biggest listing with a fair price, also when Supplies is set to Give commands |
+| Auto eat: Steak or Golden carrots | Eats at 7 of 10 food bars or less. When you have none, it types `/ah steak stack` or `/ah golden carrot stack` and clicks the biggest listing with a fair price. With Give commands, or in single player, it uses `/give` |
 | Supplies: DonutSMP or Hugo SMP | Missing blocks: first `/order` > Your Orders > Edit Order > Collect Items (Use orders), then `/ah <block> stack`, and `/ah <block>` when nobody sells whole stacks |
-| Supplies: Give commands | Missing blocks with `/give`, in whole stacks. Food still comes from `/ah` |
+| Supplies: Give commands | Missing blocks and food with `/give`, in whole stacks |
+| In single player | There is no `/ah`, `/order`, `/sell` or `/home`, so it uses `/give` and `/tp`, whatever you picked. The world needs cheats turned on |
 | Smart inventory (on) | Once it is shopping, it goes on until every missing item is there or the inventory is full, instead of coming back for each item. With Use /sell it also makes the room for that first |
 | Use /sell (off) | When the inventory needs space: opens `/sell`, puts in every stack that the build does not need, such as empty buckets, and presses the lime or green glass pane, in whatever slot it is. **This cannot be undone.** It keeps tools, armor, food, potions, pearls, totems, shulker boxes, valuables, rare, named and enchanted items, everything the build still needs, and the support block |
 | Price limit, Buy limit | A listing is skipped when it costs more per item than the cheapest one on the page times the price limit, or more than the buy limit in total |
@@ -124,6 +129,7 @@ Both change the game's own settings only while a build runs, and put them back a
 | ... cannot be reached on foot | Turn on Jump, choose a Support block, or build a stair yourself |
 | The /sell menu has no green glass pane | This server's menu is different. Nothing was put in |
 | Could not get ...: none for sale | Nothing on the first page fits. It tries again after 30 seconds |
+| Could not get ...: /give did not work | You need operator rights, or cheats in single player |
 | Could not get ...: /ah opened no auction house | This server may not have `/ah`. It tries again after 5 minutes |
 | Could not get ...: every listing is above your buy limit | Raise the buy limit, or turn on Block family |
 | Could not get ...: the item did not arrive | Check what happened, then press `H` twice |
@@ -153,7 +159,7 @@ With [Easy place](#easy-place) on, the first three kinds below are turned from a
 
 In Auto mode it walks to such a place if there is one.
 
-Turns speed up, slow down and bend a little. Click spots, walking lines and pauses vary. The camera never stops at exactly 0, 90, 180 or 270 degrees, or straight up or down. Every click is still checked first, so this does not cost accuracy.
+Turns speed up, slow down and bend a little. For a block that has a direction, such as a piston, the camera flicks there in 2 or 3 ticks. Click spots, walking lines and pauses vary. The camera never stops at exactly 0, 90, 180 or 270 degrees, or straight up or down. Every click is still checked first, so this does not cost accuracy.
 
 ## Limits
 
@@ -173,6 +179,8 @@ Turns speed up, slow down and bend a little. Click spots, walking lines and paus
 
 - **Type a value:** click the number, type, press Enter. Red means it is not a number inside the limits, and then nothing changes. Hover the number to see the limits. The slider moves in bigger steps.
 - **Hidden options:** an option that belongs to a switch only shows while that switch is on.
+- **Facing speed:** how fast that flick is: 1 is up to 90 degrees per tick, 4 is up to 360.
+- **Placement stability:** a block that has a direction waits until you stood still for a whole tick, also when easy place turns it.
 - **Hold aim:** after a block with a direction, the camera stays for this long before it turns to a normal block or walks on. The game works in steps of 50 ms, so 135 ms becomes 150 ms. Off is the same as 0.
 
 ## Build

@@ -181,6 +181,11 @@ final class Targets {
 			.sorted(order(player, 1)).toList().iterator();
 	}
 
+	/** The block that the last spot from far is for. */
+	Cell farCell() {
+		return farCell;
+	}
+
 	/** True when the last call to far went through the whole layer. */
 	boolean isFarDone() {
 		return search == null;

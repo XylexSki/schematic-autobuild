@@ -17,6 +17,9 @@ public final class Aim {
 	private static final double BRAKE = 0.7;
 	private static final double LAST_STEP = 1.5;
 	private static final double MAX_BEND = 14;
+	/** Degrees per tick of a flick, at Facing speed 1. */
+	public static final double FLICK = 90;
+	private static final double FLICK_BRAKE = 0.9;
 
 	private final Config config;
 	private final Random random;
@@ -76,7 +79,8 @@ public final class Aim {
 		return Math.hypot(Mth.wrapDegrees(goalYaw - player.getYRot()), goalPitch - player.getXRot());
 	}
 
-	public void look(LocalPlayer player, float yaw, float pitch, double speedUp) {
+	/** A flick arrives in 2 or 3 ticks. For blocks with a direction. */
+	public void look(LocalPlayer player, float yaw, float pitch, boolean flick) {
 		yaw = offAxis(yaw);
 		pitch = Mth.clamp(pitch, -MAX_PITCH, MAX_PITCH);
 		if (Math.abs(Mth.wrapDegrees(yaw - goalYaw)) > 1 || Math.abs(pitch - goalPitch) > 1 || turn == 0) {
@@ -98,7 +102,8 @@ public final class Aim {
 			speed = 0;
 			return;
 		}
-		speed = step(left, turn, speed, config.aimSpeed.lo(), config.aimSpeed.hi(), picked, config.varyAim.get(), speedUp);
+		speed = flick ? Math.min(FLICK * config.facingSpeed.lo(), left <= LAST_STEP ? left : left * FLICK_BRAKE)
+			: step(left, turn, speed, config.aimSpeed.lo(), config.aimSpeed.hi(), picked, config.varyAim.get());
 		// The way bends a little at first and is straight at the end, so it always arrives.
 		double angle = speed == left ? 0 : bend * Math.min(1, left / turn);
 		double part = speed / left;
@@ -109,20 +114,20 @@ public final class Aim {
 	}
 
 	/** Turns to a click. True once the player looks there and crouches as planned, and the server has known it for this many ticks. */
-	boolean at(LocalPlayer player, Click click, double speedUp, int holdTicks) {
+	boolean at(LocalPlayer player, Click click, boolean flick, int holdTicks) {
 		Vec3 look = click.look(player);
-		look(player, Clicks.yaw(look), Clicks.pitch(look), speedUp);
+		look(player, Clicks.yaw(look), Clicks.pitch(look), flick);
 		return player.getLastSentInput().shift() == click.sneak() && Math.abs(player.getEyeY() + look.y - click.point().y) < 0.01 && left(player) < 3
 			&& held >= holdTicks;
 	}
 
 	/** Degrees to turn in this tick. before is the step of the last tick, or 0 for a camera at rest. */
-	static double step(double left, double turn, double before, double slow, double fast, double picked, boolean vary, double speedUp) {
+	static double step(double left, double turn, double before, double slow, double fast, double picked, boolean vary) {
 		if (left <= LAST_STEP) {
 			return left;
 		}
 		double speed = vary ? slow + (fast - slow) * Math.sin(Math.PI * Math.clamp(1 - left / turn, 0, 1)) : picked;
-		return Math.min(Math.min(speed * speedUp, before + Math.max(LAST_STEP, speed * speedUp * SPEED_UP)), left * BRAKE);
+		return Math.min(Math.min(speed, before + Math.max(LAST_STEP, speed * SPEED_UP)), left * BRAKE);
 	}
 
 	/** Between two ticks, for a smooth picture. */

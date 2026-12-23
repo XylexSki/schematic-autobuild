@@ -171,7 +171,7 @@ class SettingTest {
 			double before = 0;
 			int ticks = 0;
 			while (left > 0) {
-				double step = Aim.step(left, 170, before, 12, 24, 15, vary, 1);
+				double step = Aim.step(left, 170, before, 12, 24, 15, vary);
 				assertTrue(step > 0 && step <= Math.min(24, left));
 				assertTrue(step <= before + 12, "jump from " + before + " to " + step);
 				assertTrue(left <= 1.5 || step <= left * 0.7 + 1e-9, "sudden stop");

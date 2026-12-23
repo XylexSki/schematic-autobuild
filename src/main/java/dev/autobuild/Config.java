@@ -89,9 +89,9 @@ public final class Config {
 		"Hold the raised facing view for this long after placing a facing block before exiting to a normal block. Default 200 ms."
 			+ " Set to 0 to exit as soon as the raised return is recorded.");
 	public final Num facingSpeed = Num.one("facingSpeed", "Facing speed", 1, 1, 4, 1,
-		"Turns this many times faster for blocks that have a direction.");
+		"Blocks that have a direction, such as pistons, get a quick flick of the camera instead of the normal aim speed. Higher is faster.");
 	public final Bool stability = new Bool("placementStability", "Placement stability", true,
-		"Require two matching completed grounded input, position, eye and sneak samples before Auto directional placement.");
+		"Require two matching completed grounded input, position, eye and sneak samples before Auto directional placement, also with Easy place.");
 	public final Num placeDelay = Num.range("placeDelayTicks", "Place delay (ticks)", 4, 8, 1, 40, 1,
 		"Wait between placements. A new value is picked from this range each time. 20 ticks are 1 second.");
 	public final Bool breaks = new Bool("takeBreaks", "Take breaks", true,
@@ -110,6 +110,8 @@ public final class Config {
 		"Turn slowly at the start and end of each turn and faster in the middle.");
 	public final Bool smoothCamera = new Bool("interpolationCamera", "Interpolation camera", true,
 		"Turn the camera on every frame instead of 20 times a second.");
+	public final Bool showNext = new Bool("showNextBlock", "Show next block", true,
+		"While it builds, outline the next block through walls, with a line to it. The way there is red.");
 	public final Bool background = new Bool("background", "Background", true,
 		"Keep building while the game window is in the background, instead of opening the pause menu.");
 	public final Bool afk = new Bool("afkPerformance", "AFK performance", true,
@@ -139,9 +141,10 @@ public final class Config {
 	public final Bool offhandTotem = new Bool("offhandTotem", "Offhand totem", false,
 		"Keep a totem of undying in your off hand when you have one.");
 	public final Choice<Food> autoEat = new Choice<>("autoEat", "Auto eat", Food.OFF,
-		"Eat this when hungry. When you have none, it buys a stack with /ah and pays with your in-game money.");
+		"Eat this when hungry. When you have none, it buys a stack with /ah and pays with your in-game money."
+			+ " With Give commands, and in single player, it uses /give.");
 	public final Choice<Supplies> supplies = new Choice<>("supplies", "Supplies", Supplies.OFF,
-		"Get missing blocks. Give commands uses /give. DonutSMP and Hugo SMP buy with /ah and pay with your in-game money."
+		"Get missing blocks. Give commands uses /give, for food too. So does single player, whatever you pick here. DonutSMP and Hugo SMP buy with /ah and pay with your in-game money."
 			+ " Use orders collects completed supplies before /ah. It always gets whole stacks.");
 	public final Bool smartInventory = new Bool("smartInventory", "Smart inventory", true,
 		"Enable rapid Donut buys and compatible Sell gathering. Off-center block placement is always enabled independently.");
@@ -182,7 +185,7 @@ public final class Config {
 		"Time to type a whole command.");
 
 	public final List<Setting> all = List.of(mode, easyPlace, teamwork, alwaysShift, holdAim, holdAimTime, facingSpeed, stability, placeDelay, breaks,
-		blockCount, breakMinutes, ghostStop, ghostCount, aimSpeed, varyAim, smoothCamera, background, afk, afkFps, planTime, inputStop, openWait,
+		blockCount, breakMinutes, ghostStop, ghostCount, aimSpeed, varyAim, smoothCamera, showNext, background, afk, afkFps, planTime, inputStop, openWait,
 		inventorySpeed, clickSwaps, hotbarDelay, speedPotion, sprint, jump, eagleLead, offhandTotem, autoEat, supplies, smartInventory, sell, useOrders,
 		orderWait, priceLimit, buyLimit, blockFamily, useHome, homeSlot, useBackup, backupSlot, layerFailsafe, layerFall, support, webhook, debug,
 		commandDelay);
@@ -199,7 +202,7 @@ public final class Config {
 	public boolean isShown(Setting setting) {
 		boolean anySupplies = supplies.get() != Supplies.OFF;
 		boolean server = anySupplies && supplies.get() != Supplies.GIVE;
-		boolean auction = server || autoEat.get() != Food.OFF;
+		boolean auction = server || !anySupplies && autoEat.get() != Food.OFF;
 		boolean homes = anySupplies && useHome.get();
 		if (setting == holdAimTime) {
 			return holdAim.get();

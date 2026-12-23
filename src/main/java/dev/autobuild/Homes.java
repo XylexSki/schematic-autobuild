@@ -80,7 +80,7 @@ final class Homes {
 			if (isOn(home) && savedLayer[home] != layer && isSafe(player, plan, home)) {
 				saving = home;
 				waited = 0;
-				if (config.supplies.get() != Supplies.GIVE) {
+				if (!teleports(player)) {
 					typing.type("delhome " + slot(home));
 					typing.type("sethome " + slot(home));
 				}
@@ -88,6 +88,11 @@ final class Homes {
 			}
 		}
 		return false;
+	}
+
+	/** Goes back with /tp, so nothing has to be saved on the server. */
+	private boolean teleports(LocalPlayer player) {
+		return config.supplies.get() == Supplies.GIVE || !Typing.knows(player, "home");
 	}
 
 	/** Dry, on solid ground, and never filled by the schematic. The backup needs this for all blocks around, too. */
@@ -145,7 +150,7 @@ final class Homes {
 		waited = 0;
 		inWall = 0;
 		Vec3 to = saved[home];
-		typing.type(config.supplies.get() == Supplies.GIVE ? String.format(Locale.ROOT, "tp @s %.2f %.2f %.2f", to.x, to.y, to.z) : "home " + slot(home));
+		typing.type(teleports(player) ? String.format(Locale.ROOT, "tp @s %.2f %.2f %.2f", to.x, to.y, to.z) : "home " + slot(home));
 	}
 
 	/** Waits for the teleport. Returns false when no home works. */

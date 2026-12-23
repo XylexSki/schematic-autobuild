@@ -154,7 +154,7 @@ final class Supplier {
 		return !never.contains(wanted) && now >= notBefore.getOrDefault(wanted, 0);
 	}
 
-	/** Starts an errand unless this item failed a moment ago. Food always comes from the auction house. */
+	/** Starts an errand unless this item failed a moment ago. Food is never ordered or replaced by something similar. */
 	boolean start(LocalPlayer player, Item wanted, int count, Plan plan, boolean food) {
 		if (isBusy() || !mayAsk(wanted)) {
 			return false;
@@ -182,8 +182,8 @@ final class Supplier {
 			return;
 		}
 		before = Stock.count(player, item);
-		boolean give = !food && config.supplies.get() == Supplies.GIVE;
-		boolean order = !food && config.useOrders.get() && (orders == null || orders.contains(item));
+		boolean give = config.supplies.get() == Supplies.GIVE || !Typing.knows(player, "ah");
+		boolean order = !food && config.useOrders.get() && Typing.knows(player, "order") && (orders == null || orders.contains(item));
 		go(give ? Phase.GIVE : order ? Phase.ORDERS : Phase.AUCTION);
 	}
 
@@ -275,7 +275,7 @@ final class Supplier {
 				if (Stock.count(player, item) > before) {
 					done("Got " + name(item) + " with /give");
 				} else if (waited > ANSWER_TICKS) {
-					fail("/give did not work");
+					fail("/give did not work. It needs cheats or operator rights");
 				}
 			}
 			default -> {
@@ -289,7 +289,7 @@ final class Supplier {
 	/** When there is no room, or with Smart inventory not enough room for everything that is missing. */
 	private boolean maySell(LocalPlayer player) {
 		int free = freeSlots(player);
-		return config.sell.get() && now >= sellAgain && (free == 0 || config.smartInventory.get() && free < plan.stacksMissing(wanted -> Stock.count(player, wanted)))
+		return config.sell.get() && Typing.knows(player, "sell") && now >= sellAgain && (free == 0 || config.smartInventory.get() && free < plan.stacksMissing(wanted -> Stock.count(player, wanted)))
 			&& player.getInventory().getNonEquipmentItems().stream().anyMatch(stack -> isJunk(player, stack));
 	}
 

@@ -42,6 +42,8 @@ final class FakeMarket {
 	/** Shown on the confirm page instead of the listed price. */
 	static volatile String confirmPrice;
 	static volatile boolean delivers = true;
+	/** False for a world without the commands of a server. */
+	static volatile boolean open = true;
 	/** The page behind the closed one opens this many ticks later. */
 	private static final int LAG = 6;
 	private static final List<Runnable> LATER = new ArrayList<>();
@@ -58,22 +60,23 @@ final class FakeMarket {
 		mainHomeWorks = true;
 		confirmPrice = null;
 		delivers = true;
+		open = true;
 	}
 
 	static void register() {
 		CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) -> {
-			dispatcher.register(Commands.literal("ah").then(Commands.argument("search", StringArgumentType.greedyString()).executes(c -> {
+			dispatcher.register(Commands.literal("ah").requires(source -> open).then(Commands.argument("search", StringArgumentType.greedyString()).executes(c -> {
 				String search = StringArgumentType.getString(c, "search");
 				LOG.add("/ah " + search);
 				auction(c.getSource().getPlayerOrException(), LISTINGS.getOrDefault(search, List.of()));
 				return 1;
 			})));
-			dispatcher.register(Commands.literal("order").executes(c -> {
+			dispatcher.register(Commands.literal("order").requires(source -> open).executes(c -> {
 				LOG.add("/order");
 				orders(c.getSource().getPlayerOrException());
 				return 1;
 			}));
-			dispatcher.register(Commands.literal("sell").executes(c -> {
+			dispatcher.register(Commands.literal("sell").requires(source -> open).executes(c -> {
 				LOG.add("/sell");
 				SimpleContainer container = new SimpleContainer(54);
 				container.setItem(53, named(Items.LIME_STAINED_GLASS_PANE, " "));
@@ -81,7 +84,7 @@ final class FakeMarket {
 				return 1;
 			}));
 			for (String name : List.of("home", "sethome", "delhome")) {
-				dispatcher.register(Commands.literal(name).then(Commands.argument("slot", StringArgumentType.word()).executes(c -> {
+				dispatcher.register(Commands.literal(name).requires(source -> open).then(Commands.argument("slot", StringArgumentType.word()).executes(c -> {
 					String slot = StringArgumentType.getString(c, "slot");
 					ServerPlayer player = c.getSource().getPlayerOrException();
 					LOG.add("/" + name + " " + slot);

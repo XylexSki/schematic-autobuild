@@ -4,6 +4,7 @@ import dev.autobuild.PathSearch.Move;
 import dev.autobuild.PathSearch.Spot;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.List;
 import java.util.Random;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.util.Mth;
@@ -82,6 +83,11 @@ final class Walker {
 		return path.size() > 1 && path.stream().skip(1).findFirst().orElseThrow().move() == Move.LEAP;
 	}
 
+	/** The spots that are left. Empty when the player does not walk. */
+	List<Vec3> way() {
+		return path.stream().map(Walker::middle).toList();
+	}
+
 	void stop() {
 		path.clear();
 	}
@@ -135,7 +141,7 @@ final class Walker {
 			leap(player, next, distance, yaw);
 			return !path.isEmpty();
 		}
-		aim.look(player, distance < 0.1 ? player.getYRot() : yaw + (float) (SWAY * Math.sin(steps / 7.0)), (float) (pitch + SWAY * Math.sin(steps / 11.0)), 1);
+		aim.look(player, distance < 0.1 ? player.getYRot() : yaw + (float) (SWAY * Math.sin(steps / 7.0)), (float) (pitch + SWAY * Math.sin(steps / 11.0)), false);
 		boolean facing = Math.abs(Mth.wrapDegrees(yaw - player.getYRot())) < 35;
 		boolean water = player.isInWater();
 		boolean up = next.floor() - player.getY() > 0.6 && !water;
@@ -178,7 +184,7 @@ final class Walker {
 
 	/** Runs to the edge, jumps at the last moment and steers, so that it lands near the middle. */
 	private void leap(LocalPlayer player, Spot to, double distance, float yaw) {
-		aim.look(player, yaw, (float) pitch, 1);
+		aim.look(player, yaw, (float) pitch, false);
 		boolean run = line(to).length() > WALKED_LEAP;
 		if (!player.onGround()) {
 			keys.walk(!glidesTo(player, to, distance), false, false, run);

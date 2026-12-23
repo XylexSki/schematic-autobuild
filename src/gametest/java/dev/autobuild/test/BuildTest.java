@@ -1,6 +1,7 @@
 package dev.autobuild.test;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import dev.autobuild.Aim;
 import dev.autobuild.AutoBuild;
 import dev.autobuild.Builder;
 import dev.autobuild.Builder.State;
@@ -26,6 +27,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Random;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.stream.Stream;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerContext;
@@ -33,6 +36,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerConnection;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.KeyMapping;
@@ -53,6 +57,9 @@ import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.gizmos.CuboidGizmo;
+import net.minecraft.gizmos.LineGizmo;
+import net.minecraft.gizmos.SimpleGizmoCollector;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ServerboundClientTickEndPacket;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
@@ -74,6 +81,7 @@ import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.entity.CrafterBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
@@ -89,6 +97,10 @@ public final class BuildTest implements FabricClientGameTest {
 	private float lastPitch;
 	private int turns;
 	private volatile String badCamera;
+	/** Degrees in one tick. */
+	private volatile double fastest;
+	/** Commands of the player. */
+	private final List<String> sent = new CopyOnWriteArrayList<>();
 	private volatile boolean sprinted;
 	private volatile double lowest;
 	private volatile BlockPos viewBlock;
@@ -112,6 +124,7 @@ public final class BuildTest implements FabricClientGameTest {
 			return InteractionResult.FAIL;
 		});
 		FakeMarket.register();
+		ClientSendMessageEvents.COMMAND.register(sent::add);
 		HardServer.register();
 		ClientTickEvents.END_CLIENT_TICK.register(this::watchCamera);
 		ClientTickEvents.END_CLIENT_TICK.register(this::watchView);
@@ -147,6 +160,10 @@ public final class BuildTest implements FabricClientGameTest {
 		tests.put("floating", this::fewSupports);
 		tests.put("pillars", this::pillars);
 		tests.put("layer", this::startsWhereThePlayerStands);
+		tests.put("resume", this::resumesWhereThePlayerStands);
+		tests.put("flick", this::flicksToTurnedBlocks);
+		tests.put("steak", this::giveInsteadOfAuctions);
+		tests.put("outline", this::outlinesTheNextBlock);
 		tests.put("easy", this::easyPlace);
 		tests.put("clicks", this::easyPlaceClicks);
 		tests.put("facing", this::buildsWithEasyPlace);
@@ -200,6 +217,7 @@ public final class BuildTest implements FabricClientGameTest {
 					easyPlaceWith(trouble);
 					buildWith(trouble);
 				}
+				pushedAround();
 				easyPlaceOnStrictServer();
 				HardServer.trouble = HardServer.Trouble.NONE;
 				useKey(false);
@@ -522,6 +540,9 @@ public final class BuildTest implements FabricClientGameTest {
 		draw(true);
 		waitFor(() -> context.computeOnClient(mc -> mc.screen instanceof InventoryScreen), "inventory opens");
 		waitFor(() -> blocks() >= 3, "first blocks");
+		waitFor(() -> context.computeOnClient(mc -> mc.getPerTickGizmos().stream().anyMatch(gizmo -> gizmo.gizmo() instanceof CuboidGizmo box
+			&& mc.level.getBlockState(BlockPos.containing(box.aabb().getCenter())).isAir()
+			&& box.aabb().getCenter().subtract(mc.player.getEyePosition()).normalize().dot(mc.player.getViewVector(1)) > 0.9)), "the camera turns to the outline");
 		screenshot("building");
 		context.getInput().pressKey(GLFW.GLFW_KEY_H);
 		context.waitTicks(15);
@@ -548,6 +569,7 @@ public final class BuildTest implements FabricClientGameTest {
 		int end = placedOnServer(placement);
 		context.waitTicks(30);
 		check(state() == State.OFF && placedOnServer(placement) == end && end < 25, "cancel");
+		check(fastest <= 25, "normal blocks turned the camera by " + fastest + " degrees in a tick");
 		check(!context.computeOnClient(mc -> mc.options.keyShift.isDown() || mc.options.keyUp.isDown()), "keys stay pressed after a cancel");
 	}
 
@@ -1031,6 +1053,144 @@ public final class BuildTest implements FabricClientGameTest {
 		}
 	}
 
+	/** H starts from the layer below the feet every time, not from the lowest one that is open. */
+	private void resumesWhereThePlayerStands() {
+		BlockPos corner = at(nextX, GROUND, 0);
+		command("fill " + text(corner.offset(1, 2, 0)) + " " + text(corner.offset(3, 2, 3)) + " smooth_stone");
+		Map<BlockPos, String> blocks = new LinkedHashMap<>();
+		for (int y = 0; y < 5; y++) {
+			blocks.put(at(0, y, 0), "stone");
+		}
+		blocks.put(at(3, 4, 3), "air");
+		// Nothing to build with, so it waits.
+		start(place("resume", blocks, corner), corner.offset(2, 3, 2));
+		for (int feet : new int[] {3, 0, 3}) {
+			if (state() == State.RUNNING) {
+				context.waitTicks(3);
+				context.getInput().pressKey(GLFW.GLFW_KEY_H);
+				context.waitTicks(2);
+				check(state() == State.PAUSED, "H should pause, but it is " + state());
+			}
+			teleport(corner.offset(2, feet, 2));
+			// In the middle of a jump, on the way up through the next layer.
+			context.getInput().holdKey(GLFW.GLFW_KEY_SPACE);
+			context.waitTicks(feet == 0 ? 2 : 5);
+			double height = context.computeOnClient(mc -> mc.player.getY()) - GROUND - feet;
+			context.getInput().pressKey(GLFW.GLFW_KEY_H);
+			context.waitTicks(2);
+			context.getInput().releaseKey(GLFW.GLFW_KEY_SPACE);
+			int first = context.computeOnClient(mc -> AutoBuild.builder().plan().firstLayer);
+			check(height > (feet == 0 ? 0 : 1) && first == Math.max(1, feet), "standing at " + feet + ", " + height + " up in a jump, it starts on layer " + first);
+		}
+		give(blocks);
+		finish("resume");
+		for (int y = 0; y < 5; y++) {
+			check(onServer(corner.above(y)).isAir() == y < 2, "layer " + (y + 1) + " is " + onServer(corner.above(y)));
+		}
+	}
+
+	/** With the slowest camera, a row of turned blocks is still quick, and a row of others is not. */
+	private void flicksToTurnedBlocks() {
+		for (String block : List.of("piston", "stone")) {
+			fresh();
+			context.runOnClient(mc -> {
+				AutoBuild.config().easyPlace.set(true);
+				AutoBuild.config().aimSpeed.set(4, 4);
+			});
+			String[] sides = {"down", "north", "up", "west", "down", "south", "up", "east"};
+			Map<BlockPos, String> blocks = new LinkedHashMap<>();
+			for (int i = 0; i < 9; i++) {
+				if (i != 4) {
+					blocks.put(at(i % 3 * 2, 0, i / 3 * 2), block.equals("stone") ? block : block + "[facing=" + sides[i > 4 ? i - 1 : i] + "]");
+				}
+			}
+			SchematicPlacement placement = place("flick " + block, blocks, at(nextX, GROUND, 0));
+			give(blocks);
+			start(placement, at(nextX + 2, GROUND, 2));
+			int ticks = 0;
+			int blank = 0;
+			while (state() == State.RUNNING && ticks < 2000) {
+				blank += blocks() > 0 && blocks() < 7 && drawn().count() == 0 ? 1 : 0;
+				context.waitTick();
+				ticks++;
+			}
+			compare(placement);
+			System.out.println("CHECKED flick: 8 " + block + " in " + ticks + " ticks, fastest turn " + fastest + " degrees in a tick, no outline in " + blank);
+			check(blank == 0, "the outline blinks: " + blank + " ticks without it");
+			check(block.equals("stone") ? fastest <= 5 : fastest > 45 && ticks < 8 * 16, block + " took " + ticks + " ticks, fastest turn " + fastest);
+		}
+	}
+
+	/** Food and blocks come from /give when that is picked, and always in a world that has no /ah. */
+	private void giveInsteadOfAuctions() {
+		server.runOnServer(s -> s.getPlayerList().op(s.getPlayerList().getPlayers().getFirst().nameAndId()));
+		for (Config.Supplies supplies : List.of(Config.Supplies.GIVE, Config.Supplies.OFF, Config.Supplies.DONUT)) {
+			fresh();
+			boolean buys = supplies == Config.Supplies.DONUT;
+			openMarket(supplies == Config.Supplies.GIVE);
+			Map<BlockPos, String> blocks = Map.of(at(0, 0, 0), "bricks", at(3, 0, 3), "bricks");
+			SchematicPlacement placement = place("steak " + supplies, blocks, at(nextX, GROUND, 0));
+			if (supplies == Config.Supplies.OFF) {
+				give(blocks);
+			}
+			context.runOnClient(mc -> {
+				AutoBuild.config().supplies.set(supplies);
+				AutoBuild.config().autoEat.set(Config.Food.STEAK);
+				AutoBuild.config().sell.set(true);
+				AutoBuild.config().useHome.set(buys);
+			});
+			hunger(10);
+			start(placement, at(nextX + 1, GROUND, 1));
+			finish("steak " + supplies);
+			compare(placement);
+			List<String> wanted = supplies == Config.Supplies.OFF ? List.of("give @s minecraft:cooked_beef 64")
+				: List.of("give @s minecraft:cooked_beef 64", "give @s minecraft:bricks 64");
+			check(sent.equals(wanted) && FakeMarket.LOG.isEmpty(), supplies + " sent " + sent);
+			check(count("cooked_beef") == 63, supplies + ": " + count("cooked_beef") + " steaks left");
+		}
+		openMarket(true);
+	}
+
+	private void openMarket(boolean open) {
+		FakeMarket.open = open;
+		server.runOnServer(s -> s.getPlayerList().sendPlayerPermissionLevel(s.getPlayerList().getPlayers().getFirst()));
+		context.waitTicks(5);
+	}
+
+	/** The next block shows through a wall, with a line to it and the way around the wall. */
+	private void outlinesTheNextBlock() {
+		BlockPos corner = at(nextX, GROUND, 0);
+		command("fill " + text(corner.offset(0, 0, 5)) + " " + text(corner.offset(6, 3, 5)) + " smooth_stone");
+		Map<BlockPos, String> blocks = Map.of(at(3, 0, 11), "piston[facing=down]", at(0, 0, 0), "air");
+		SchematicPlacement placement = place("outline", blocks, corner);
+		give(blocks);
+		context.runOnClient(mc -> {
+			AutoBuild.config().easyPlace.set(true);
+			AutoBuild.config().sprint.set(false);
+			mc.player.setYRot(5);
+			mc.player.setXRot(20);
+		});
+		start(placement, corner.offset(3, 0, 1));
+		waitFor(() -> status().equals("Walking to the next block"), "outline walks");
+		context.waitTicks(2);
+		AABB next = new AABB(corner.offset(3, 0, 11)).inflate(0.01);
+		check(drawn().filter(gizmo -> gizmo.gizmo() instanceof CuboidGizmo box && box.aabb().equals(next)).count() == 1, "the next block has no outline through walls");
+		check(drawn().filter(gizmo -> gizmo.gizmo() instanceof LineGizmo line && line.end().equals(next.getCenter())).count() == 1, "there is no line to the next block");
+		check(drawn().filter(gizmo -> gizmo.gizmo() instanceof LineGizmo).count() > 2, "the way is not drawn");
+		screenshot("outline");
+		context.runOnClient(mc -> AutoBuild.config().showNext.set(false));
+		context.waitTicks(2);
+		check(state() == State.RUNNING && drawn().count() == 0, "it still draws when switched off");
+		finish("outline");
+		compare(placement);
+		check(drawn().count() == 0, "it still draws after the build");
+	}
+
+	/** What the mod drew in the last tick, seen through walls. */
+	private Stream<SimpleGizmoCollector.GizmoInstance> drawn() {
+		return context.computeOnClient(mc -> mc.getPerTickGizmos().stream().filter(SimpleGizmoCollector.GizmoInstance::isAlwaysOnTop).toList()).stream();
+	}
+
 	/** One press of the use key for each block, all from one spot, looking down at the ground. The camera never moves. */
 	private void easyPlace() {
 		useKey(true);
@@ -1230,6 +1390,49 @@ public final class BuildTest implements FabricClientGameTest {
 		}
 		row(trouble);
 		System.out.println("PASSED trouble " + trouble);
+	}
+
+	/** Placement stability with easy place: whoever gets pushed clicks only after a tick without any movement. */
+	private void pushedAround() {
+		fresh();
+		HardServer.trouble = HardServer.Trouble.NONE;
+		context.runOnClient(mc -> AutoBuild.config().easyPlace.set(true));
+		String[] sides = {"north", "south", "east", "west", "up", "down"};
+		Map<BlockPos, String> blocks = new LinkedHashMap<>();
+		for (int i = 0; i < 18; i++) {
+			blocks.put(at(i % 6, 0, i / 6 * 2), "dispenser[facing=" + sides[(i + i / 6) % 6] + "]");
+		}
+		SchematicPlacement placement = place("pushed", blocks, at(nextX, GROUND, 0));
+		give(blocks);
+		start(placement, at(nextX + 1, GROUND, 1));
+		HardServer.PACKETS.clear();
+		for (int i = 0; i < 3000 && state() == State.RUNNING; i++) {
+			context.waitTick();
+			if (i % 14 == 0) {
+				double way = i;
+				context.runOnClient(mc -> mc.player.push(0.12 * Math.sin(way), 0, 0.12 * Math.cos(way)));
+			}
+		}
+		compare(placement);
+		Vec3 at = null;
+		int still = 0;
+		int pushed = 0;
+		int clicks = 0;
+		for (Object packet : HardServer.PACKETS) {
+			if (packet instanceof ServerboundMovePlayerPacket move && move.hasPosition()) {
+				Vec3 to = new Vec3(move.getX(0), move.getY(0), move.getZ(0));
+				still = to.equals(at) ? still : -1;
+				pushed += to.equals(at) ? 0 : 1;
+				at = to;
+			} else if (packet instanceof ServerboundClientTickEndPacket) {
+				still++;
+			} else if (packet instanceof ServerboundUseItemOnPacket) {
+				clicks++;
+				check(still > 0, "click " + clicks + " came while the player was moving");
+			}
+		}
+		check(clicks >= 18 && pushed > 30, clicks + " clicks, moved in " + pushed + " ticks");
+		System.out.println("PASSED trouble PUSHED, " + clicks + " clicks, moved in " + pushed + " ticks");
 	}
 
 	/** The same steps as in the Pawly client: turned view, one tick, another hotbar slot and back, click, look at the clicked block. Sideways pistons and observers get four ticks. */
@@ -1636,7 +1839,8 @@ public final class BuildTest implements FabricClientGameTest {
 			check(kicked.isEmpty(), name + ", " + supplies + ": " + kicked);
 			finish(placement.getName());
 			compare(placement);
-			check(FakeMarket.LOG.contains("/ah steak stack") && (supplies == Config.Supplies.GIVE || FakeMarket.LOG.contains("/ah block of quartz stack")), "asked for " + FakeMarket.LOG);
+			check(supplies == Config.Supplies.GIVE ? FakeMarket.LOG.isEmpty()
+				: FakeMarket.LOG.containsAll(List.of("/ah steak stack", "/ah block of quartz stack")), supplies + " asked for " + FakeMarket.LOG);
 		}
 	}
 
@@ -1681,7 +1885,9 @@ public final class BuildTest implements FabricClientGameTest {
 		float pitch = mc.player.getXRot();
 		if (yaw != lastYaw) {
 			boolean onAxis = Math.abs(yaw - Math.round(yaw / 90) * 90F) < 0.01;
-			if (onAxis || Math.abs(Mth.wrapDegrees(yaw - lastYaw)) > AutoBuild.config().aimSpeed.hi() * AutoBuild.config().facingSpeed.hi() + 1) {
+			double step = Math.abs(Mth.wrapDegrees(yaw - lastYaw));
+			fastest = Math.max(fastest, step);
+			if (onAxis || step > Math.max(AutoBuild.config().aimSpeed.hi(), Aim.FLICK * AutoBuild.config().facingSpeed.hi()) + 1) {
 				badCamera = "yaw went from " + lastYaw + " to " + yaw;
 			}
 			turns++;
@@ -1726,7 +1932,9 @@ public final class BuildTest implements FabricClientGameTest {
 	/** Default settings, an empty inventory and an untouched piece of ground. */
 	private void fresh() {
 		nextX += 48;
+		fastest = 0;
 		FakeMarket.reset();
+		sent.clear();
 		hunger(20);
 		removePlacements();
 		context.runOnClient(mc -> {

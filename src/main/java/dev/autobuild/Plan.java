@@ -107,6 +107,7 @@ public final class Plan {
 	private final Object signature;
 	private final List<Part> parts = new ArrayList<>();
 	private final int firstY;
+	private final int bottom;
 	/** Counted from the bottom, which is 1. */
 	public final int firstLayer;
 	public final int layerCount;
@@ -124,11 +125,11 @@ public final class Plan {
 		this.placement = placement;
 		this.level = level;
 		signature = signature(placement);
-		int bottom = boxes(placement).stream().mapToInt(BoundingBox::minY).min()
+		bottom = boxes(placement).stream().mapToInt(BoundingBox::minY).min()
 			.orElseThrow(() -> new IllegalStateException("This schematic has no enabled regions"));
 		int top = boxes(placement).stream().mapToInt(BoundingBox::maxY).max().orElse(bottom);
 		this.firstY = firstY;
-		firstLayer = Math.max(1, firstY - bottom + 1);
+		firstLayer = layerAt(firstY);
 		layerCount = top - bottom + 1;
 		center = BoundingBox.encapsulatingBoxes(boxes(placement)).orElseThrow().getCenter();
 		LitematicaSchematic schematic = placement.getSchematic();
@@ -143,6 +144,11 @@ public final class Plan {
 			BlockPos origin = PositionUtils.getTransformedBlockPos(pos, placement.getMirror(), placement.getRotation()).offset(placement.getOrigin());
 			parts.add(new Part(blocks, blocks.getSize(), corner, origin, entry.getValue()));
 		}
+	}
+
+	/** Counted from the bottom, which is 1. */
+	public int layerAt(int y) {
+		return Math.max(1, y - bottom + 1);
 	}
 
 	/** Enabled placements that contain the player's feet or, when there are none, the block below them. */

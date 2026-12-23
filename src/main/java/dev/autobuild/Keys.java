@@ -14,8 +14,13 @@ final class Keys {
 	private boolean pressed;
 
 	void walk(boolean forward, boolean jump, boolean sneak) {
+		walk(forward, jump, sneak, false);
+	}
+
+	void walk(boolean forward, boolean jump, boolean sneak, boolean sprint) {
 		set(options.keyUp, forward);
 		set(options.keyJump, jump);
+		set(options.keySprint, sprint);
 		sneak(sneak);
 	}
 
@@ -35,7 +40,7 @@ final class Keys {
 	void release() {
 		if (pressed) {
 			pressed = false;
-			for (KeyMapping key : List.of(options.keyUp, options.keyJump, options.keyShift, options.keyUse)) {
+			for (KeyMapping key : List.of(options.keyUp, options.keyJump, options.keySprint, options.keyShift, options.keyUse)) {
 				set(key, Minecraft.getInstance().screen == null && isHeld(key));
 			}
 		}
@@ -55,6 +60,15 @@ final class Keys {
 	boolean playerIsBusy(boolean mayWalk) {
 		return isHeld(options.keyAttack) || isHeld(options.keyUse) || !mayWalk && (isHeld(options.keyUp) || isHeld(options.keyDown)
 			|| isHeld(options.keyLeft) || isHeld(options.keyRight) || isHeld(options.keyJump) || isHeld(options.keyShift));
+	}
+
+	/** The player holds the use key, or pressed it since the last tick. */
+	boolean takeUse() {
+		boolean used = isHeld(options.keyUse);
+		while (options.keyUse.consumeClick()) {
+			used = true;
+		}
+		return used;
 	}
 
 	private static boolean isHeld(KeyMapping mapping) {

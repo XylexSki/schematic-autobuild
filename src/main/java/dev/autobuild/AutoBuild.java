@@ -74,8 +74,4 @@ public final class AutoBuild implements ClientModInitializer {
 	public static String toggleKey() {
 		return toggle.getTranslatedKeyMessage().getString();
 	}
-
-	static String menuKey() {
-		return menu.getTranslatedKeyMessage().getString();
-	}
 }

@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
@@ -25,7 +26,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.phys.Vec3;
 
-/** The /ah, /order and home commands of a DonutSMP-like server, with the menus from the screenshots. */
+/** The /ah, /order, /sell and home commands of a DonutSMP-like server, with the menus from the screenshots. */
 final class FakeMarket {
 	interface OnClick {
 		void click(ServerPlayer player, int slot, ClickType type);
@@ -70,6 +71,13 @@ final class FakeMarket {
 			dispatcher.register(Commands.literal("order").executes(c -> {
 				LOG.add("/order");
 				orders(c.getSource().getPlayerOrException());
+				return 1;
+			}));
+			dispatcher.register(Commands.literal("sell").executes(c -> {
+				LOG.add("/sell");
+				SimpleContainer container = new SimpleContainer(54);
+				container.setItem(53, named(Items.LIME_STAINED_GLASS_PANE, " "));
+				c.getSource().getPlayerOrException().openMenu(new SimpleMenuProvider((id, inventory, p) -> new SellMenu(id, inventory, container), Component.literal("Sell")));
 				return 1;
 			}));
 			for (String name : List.of("home", "sethome", "delhome")) {
@@ -181,6 +189,37 @@ final class FakeMarket {
 	private static void later(Runnable run) {
 		LATER.add(run);
 		due = LAG;
+	}
+
+	/** Items can really be put in. The pane sells them, and closing the menu gives them back. */
+	private static final class SellMenu extends ChestMenu {
+		SellMenu(int id, Inventory inventory, SimpleContainer container) {
+			super(MenuType.GENERIC_9x6, id, inventory, container, 6);
+		}
+
+		@Override
+		public void clicked(int slot, int button, ClickType type, Player player) {
+			if (slot != 53) {
+				super.clicked(slot, button, type, player);
+				return;
+			}
+			Map<String, Integer> sold = new TreeMap<>();
+			for (int i = 0; i < 53; i++) {
+				ItemStack stack = getContainer().removeItemNoUpdate(i);
+				if (!stack.isEmpty()) {
+					sold.merge(stack.getItem().toString(), stack.getCount(), Integer::sum);
+				}
+			}
+			LOG.add("sold " + sold);
+			((ServerPlayer) player).closeContainer();
+		}
+
+		@Override
+		public void removed(Player player) {
+			super.removed(player);
+			getContainer().removeItemNoUpdate(53);
+			clearContainer(player, getContainer());
+		}
 	}
 
 	private static final class Menu extends ChestMenu {

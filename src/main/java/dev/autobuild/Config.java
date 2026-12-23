@@ -73,9 +73,10 @@ public final class Config {
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
 	public final Choice<Mode> mode = new Choice<>("buildMode", "Build mode", Mode.AUTO,
-		"Auto walks and builds upward from the starting layer. Printer never walks: you move, it aims and builds what is in reach.");
-	public final Num startLayer = Num.one("startLayer", "Starting layer", 1, 1, 384, 1,
-		"First schematic layer to build. 1 is the bottom. Lower layers are left alone.");
+		"Auto walks and builds upward from the layer you stand on. Printer never walks: you move, it aims and builds what is in reach.");
+	public final Bool easyPlace = new Bool("easyPlace", "Easy place", false,
+		"While no build is running: look at a missing block of the schematic and press use. It takes the right item and turns pistons, observers and other"
+			+ " blocks with a direction the right way. Hoppers are left to you.");
 	public final Bool teamwork = new Bool("teamwork", "Teamwork", false,
 		"Split each layer like a pizza between you and the players close to the build. You do your slice first, then help with the rest.");
 	public final Bool alwaysShift = new Bool("alwaysShift", "Always shift", true,
@@ -88,6 +89,8 @@ public final class Config {
 			+ " Set to 0 to exit as soon as the raised return is recorded.");
 	public final Num facingSpeed = Num.one("facingSpeed", "Facing speed", 1, 1, 4, 1,
 		"Turns this many times faster for blocks that have a direction.");
+	public final Bool stability = new Bool("placementStability", "Placement stability", true,
+		"Require two matching completed grounded input, position, eye and sneak samples before Auto directional placement.");
 	public final Num placeDelay = Num.range("placeDelayTicks", "Place delay (ticks)", 4, 8, 1, 40, 1,
 		"Wait between placements. A new value is picked from this range each time. 20 ticks are 1 second.");
 	public final Bool breaks = new Bool("takeBreaks", "Take breaks", true,
@@ -106,6 +109,11 @@ public final class Config {
 		"Turn slowly at the start and end of each turn and faster in the middle.");
 	public final Bool smoothCamera = new Bool("interpolationCamera", "Interpolation camera", true,
 		"Turn the camera on every frame instead of 20 times a second.");
+	public final Bool background = new Bool("background", "Background", true,
+		"Keep building while the game window is in the background, instead of opening the pause menu.");
+	public final Bool afk = new Bool("afkPerformance", "AFK performance", true,
+		"While it builds, draw fewer frames when the window is in the background or you touched nothing for 30 seconds.");
+	public final Num afkFps = Num.one("afkFpsCap", "AFK FPS cap", 15, 10, 60, 1, "Frames per second for AFK performance.");
 	public final Num planTime = Num.one("planTimeMs", "Plan time (ms)", 8, 1, 50, 1,
 		"Planning time per tick. Low values keep more FPS, high values plan faster.");
 	public final Num inputStop = Num.one("inputStopSeconds", "Input stop (s)", 1, 0, 2, 0.1,
@@ -118,6 +126,13 @@ public final class Config {
 		"Move stacks with left clicks. When off, it uses the hotbar number keys.");
 	public final Num hotbarDelay = Num.range("hotbarDelayMs", "Hotbar delay (ms)", 100, 200, 0, 1000, 10,
 		"Wait when changing hotbar slot: half before the change and half after.");
+	public final Bool sprint = new Bool("justSprint", "Just Sprint", true,
+		"Prefer faster ground travel while preserving precise placement, edge control and safe stopping. Jumping is controlled separately by Jump.");
+	public final Bool jump = new Bool("jump", "Jump", true,
+		"Allow checked gap jumps, obstacle climbs and upward support building. Disable for walking and bridge routes; swimming remains available."
+			+ " An active jump finishes before replanning.");
+	public final Bool speedPotion = new Bool("speedPotion", "Speed potion", false,
+		"Drink a speed potion from your inventory when you have no speed effect.");
 	public final Num eagleLead = Num.range("eagleLeadMs", "Eagle lead (ms)", 200, 400, 0, 500, 10,
 		"How early to crouch when walking towards an edge.");
 	public final Bool offhandTotem = new Bool("offhandTotem", "Offhand totem", false,
@@ -126,9 +141,14 @@ public final class Config {
 		"Eat this when hungry. When you have none, it buys a stack with /ah and pays with your in-game money.");
 	public final Choice<Supplies> supplies = new Choice<>("supplies", "Supplies", Supplies.OFF,
 		"Get missing blocks. Give commands uses /give. DonutSMP and Hugo SMP buy with /ah and pay with your in-game money."
-			+ " Use orders collects completed supplies before /ah.");
+			+ " Use orders collects completed supplies before /ah. It always gets whole stacks.");
+	public final Bool smartInventory = new Bool("smartInventory", "Smart inventory", true,
+		"Enable rapid Donut buys and compatible Sell gathering. Off-center block placement is always enabled independently.");
+	public final Bool sell = new Bool("useSell", "Use /sell", false,
+		"When the inventory needs space, open /sell, put in whole stacks that the build does not need, such as empty buckets, and press the green glass pane."
+			+ " THIS CANNOT BE UNDONE. Tools, armor, food, potions, valuables and named or enchanted items stay.");
 	public final Bool useOrders = new Bool("useOrders", "Use orders", true,
-		"Use /order: remember Your Orders and collect existing supplies before /ah. Never takes more than is missing plus one stack."
+		"Use /order: remember Your Orders and collect existing supplies before /ah. Takes whole stacks until nothing is missing."
 			+ " Exhausted orders are skipped until the next build.");
 	public final Num orderWait = Num.one("orderWaitSeconds", "Order wait (s)", 10, 3, 60, 1,
 		"How long to wait for the Orders pages. It tries /order once more after this time, then uses /ah."
@@ -152,17 +172,19 @@ public final class Config {
 		"Return home when your feet drop below the working layer by the offset below, also in water. Needs Use home.");
 	public final Num layerFall = Num.one("layerFallY", "Layer fall Y", -2, -10, -2, 1, "How far below the working layer counts as fallen.");
 	public final Material support = new Material("support", "Support",
-		"Place this block where a schematic block has nothing to click on. Supports stay: you remove them yourself.");
+		"Place this block below floating parts and sand, and to climb or cross holes when there is no other way. Supports stay: you remove them yourself."
+			+ " To save blocks it may also drop up to 6 blocks (1.5 hearts).");
 	public final Address webhook = new Address("webhook", "Webhook",
 		"Discord webhook that gets the chat messages of AutoBuild, without coordinates. Keep it secret. It is saved as plain text in autobuild.json.");
 	public final Bool debug = new Bool("debug", "Debug", false, "Write commands, menus and prices to the game log.");
 	public final Num commandDelay = Num.range("commandDelaySeconds", "Command delay (s)", 1, 2, 0.5, 5, 0.1,
 		"Time to type a whole command.");
 
-	public final List<Setting> all = List.of(mode, startLayer, teamwork, alwaysShift, holdAim, holdAimTime, facingSpeed, placeDelay, breaks, blockCount,
-		breakMinutes, ghostStop, ghostCount, aimSpeed, varyAim, smoothCamera, planTime, inputStop, openWait, inventorySpeed, clickSwaps,
-		hotbarDelay, eagleLead, offhandTotem, autoEat, supplies, useOrders, orderWait, priceLimit, buyLimit, blockFamily, useHome, homeSlot,
-		useBackup, backupSlot, layerFailsafe, layerFall, support, webhook, debug, commandDelay);
+	public final List<Setting> all = List.of(mode, easyPlace, teamwork, alwaysShift, holdAim, holdAimTime, facingSpeed, stability, placeDelay, breaks,
+		blockCount, breakMinutes, ghostStop, ghostCount, aimSpeed, varyAim, smoothCamera, background, afk, afkFps, planTime, inputStop, openWait,
+		inventorySpeed, clickSwaps, hotbarDelay, speedPotion, sprint, jump, eagleLead, offhandTotem, autoEat, supplies, smartInventory, sell, useOrders,
+		orderWait, priceLimit, buyLimit, blockFamily, useHome, homeSlot, useBackup, backupSlot, layerFailsafe, layerFall, support, webhook, debug,
+		commandDelay);
 	/** Servers where the player confirmed that automatic building is allowed. */
 	public final Set<String> allowedServers = new TreeSet<>();
 
@@ -184,6 +206,12 @@ public final class Config {
 			return breaks.get();
 		} else if (setting == ghostCount) {
 			return ghostStop.get();
+		} else if (setting == afkFps) {
+			return afk.get();
+		} else if (setting == smartInventory) {
+			return anySupplies;
+		} else if (setting == sell) {
+			return anySupplies || auction;
 		} else if (setting == useOrders || setting == blockFamily) {
 			return server;
 		} else if (setting == orderWait) {

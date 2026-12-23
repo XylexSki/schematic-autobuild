@@ -46,10 +46,16 @@ final class Market {
 		return price;
 	}
 
-	/** The first listing that is within the buy limit and not much dearer than the cheapest one, or null. */
+	/** The biggest listing that is within the buy limit and not much dearer than the cheapest one, or null. The first one of equals. */
 	static Offer pick(List<Offer> offers, double buyLimit, double priceLimit) {
 		double cheapest = offers.stream().mapToDouble(Offer::each).min().orElse(0);
-		return offers.stream().filter(offer -> offer.price <= buyLimit && offer.each() <= cheapest * priceLimit).findFirst().orElse(null);
+		return offers.stream().filter(offer -> offer.price <= buyLimit && offer.each() <= cheapest * priceLimit)
+			.reduce((best, offer) -> offer.count > best.count ? offer : best).orElse(null);
+	}
+
+	/** Enough whole stacks for this many items. */
+	static int wholeStacks(int count, int stackSize, int most) {
+		return Math.min(Math.ceilDiv(count, stackSize), most) * stackSize;
 	}
 
 	/** True for a line like "1/1 Delivered", false for "0/64 Delivered". */
@@ -57,7 +63,7 @@ final class Market {
 		return lore.stream().anyMatch(line -> DELIVERED.matcher(line.strip()).matches());
 	}
 
-	/** What to type after /ah. The menu then lists whole stacks when a whole stack is wanted. */
+	/** What to type after /ah. With stack, the menu lists whole stacks. */
 	static String search(String name, boolean stack) {
 		return name.toLowerCase(Locale.ROOT) + (stack ? " stack" : "");
 	}
@@ -73,7 +79,7 @@ final class Market {
 	}
 
 	static boolean isMarket(String title) {
-		return title.startsWith("orders") || title.startsWith("auction");
+		return title.startsWith("orders") || title.startsWith("auction") || title.equals("sell");
 	}
 
 	/** The auction house itself, not a page that asks to confirm. */

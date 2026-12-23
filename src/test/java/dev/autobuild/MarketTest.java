@@ -49,6 +49,16 @@ class MarketTest {
 	}
 
 	@Test
+	void prefersWholeStacks() {
+		assertEquals(1, Market.pick(List.of(new Offer(0, 16, 1_000), new Offer(1, 64, 5_000), new Offer(2, 64, 4_000)), 1_000_000, 2).slot());
+		assertEquals(64, Market.wholeStacks(1, 64, 5));
+		assertEquals(128, Market.wholeStacks(65, 64, 5));
+		assertEquals(320, Market.wholeStacks(9999, 64, 5));
+		assertEquals(16, Market.wholeStacks(2, 16, 5));
+		assertEquals(3, Market.wholeStacks(3, 1, 5));
+	}
+
+	@Test
 	void readsOrdersAndTitles() {
 		assertTrue(Market.hasDelivered(List.of("1 requested", "$ 22 each", "1/1 Delivered", "Order Completed")));
 		assertTrue(Market.hasDelivered(List.of("1,280/2,000 Delivered")));

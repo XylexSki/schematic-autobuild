@@ -94,7 +94,7 @@ class SettingTest {
 	@Test
 	void optionsShowOnlyWhileTheyDoSomething() {
 		Config config = new Config(dir);
-		List<Setting> hidden = List.of(config.holdAimTime, config.useOrders, config.orderWait, config.priceLimit, config.buyLimit, config.blockFamily, config.useHome,
+		List<Setting> hidden = List.of(config.holdAimTime, config.smartInventory, config.sell, config.useOrders, config.orderWait, config.priceLimit, config.buyLimit, config.blockFamily, config.useHome,
 			config.homeSlot, config.useBackup, config.backupSlot, config.layerFailsafe, config.layerFall, config.commandDelay);
 		assertEquals(hidden, config.all.stream().filter(setting -> !config.isShown(setting)).toList());
 		config.breaks.set(false);
@@ -102,10 +102,14 @@ class SettingTest {
 		assertFalse(config.isShown(config.blockCount) || config.isShown(config.breakMinutes) || config.isShown(config.ghostCount));
 		config.holdAim.set(true);
 		assertTrue(config.isShown(config.holdAimTime));
+		assertTrue(config.isShown(config.afkFps));
+		config.afk.set(false);
+		assertFalse(config.isShown(config.afkFps));
 
 		config.autoEat.set(Config.Food.STEAK);
 		assertTrue(config.isShown(config.buyLimit) && config.isShown(config.priceLimit) && config.isShown(config.commandDelay));
-		assertFalse(config.isShown(config.useOrders) || config.isShown(config.useHome));
+		assertTrue(config.isShown(config.sell));
+		assertFalse(config.isShown(config.useOrders) || config.isShown(config.useHome) || config.isShown(config.smartInventory));
 		config.autoEat.set(Config.Food.OFF);
 		config.useHome.set(true);
 		config.useBackup.set(true);

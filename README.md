@@ -14,7 +14,7 @@ You need Java 21 and these mods for 1.21.11 in your `mods` folder:
 | Fabric API | 0.141.7+1.21.11 | Keys, HUD, tick events |
 | Litematica | 0.26.17 | Loads schematics and shows them in the world |
 | MaLiLib | 0.27.21 | Litematica needs it |
-| `autobuild-1.2.0.jar` | | This mod |
+| `autobuild-1.3.0.jar` | | This mod |
 
 The server needs nothing.
 
@@ -33,7 +33,24 @@ The server needs nothing.
 
 Change them in Options > Controls > Key Binds > AutoBuild.
 
-**Auto** walks and builds from the starting layer upwards. To get up with the walls it jumps and puts wall blocks below itself. Doors and gates come last. **Printer** never walks: you move, it places what is in reach. In both modes the mod waits while you use attack, use or, in Auto, a walking key, and while a menu is open.
+**Auto** starts on the schematic layer you stand on and builds upwards. Stand on the ground for the whole build, or on a finished layer to go on from there. Lower layers are left alone. To get up with the walls it jumps and puts wall blocks below itself. Doors and gates come last. **Printer** never walks: you move, it places what is in reach on every layer. In both modes the mod waits while you use attack, use or, in Auto, a walking key, and while a menu is open.
+
+### Walking
+
+| Option | What happens |
+|---|---|
+| Just Sprint (on) | Sprints on longer ways, and brakes before edges, jumps and the spot to build from |
+| Jump (on) | Jumps up one block, and straight over holes: 1 block at walking speed, up to 3 when sprinting. It only jumps when missing it would cost a few hearts at most. Off: only walking, swimming and bridges |
+| Support (off) | Pick a block to turn it on. Floating parts get one shared row of it, sand gets a block below it, and when there is no other way it climbs on these blocks or builds a bridge. To save blocks it may then also drop up to 6 blocks, which costs up to 1.5 hearts, but not below 7 hearts of health. You remove the supports yourself |
+| Speed potion (off) | Drinks a speed potion from your inventory when you have no speed effect. It does not buy any |
+
+It swims across water. If it falls or gets pushed, it looks for a new way from there.
+
+### Easy place
+
+Off until you turn it on. While no build is running, look at a missing block of the schematic and press use. The mod takes the right item from your inventory, turns the camera, clicks, and turns back. That covers pistons, observers, dispensers, stairs, logs and all other blocks with a direction, except hoppers: those are left to you.
+
+It really turns you, and does not send a false direction to the server. So from some places the right direction is not possible, for example a piston that should point away from you. Then it places nothing and tells you to try another side. If your hand holds something that is not a block, use works as always.
 
 ### Food, supplies and homes
 
@@ -41,14 +58,15 @@ All of this is **off** until you turn it on in the menu (`B`), because it spends
 
 | Option | What happens |
 |---|---|
-| Auto eat: Steak or Golden carrots | Eats at 7 of 10 food bars or less. When you have none, it types `/ah steak stack` or `/ah golden carrot stack` and clicks the first listing with a fair price, also when Supplies is set to Give commands |
-| Supplies: DonutSMP or Hugo SMP | Missing blocks: first `/order` > Your Orders > Edit Order > Collect Items (Use orders), then `/ah <block>` |
-| Supplies: Give commands | Missing blocks with `/give`. Food still comes from `/ah` |
+| Auto eat: Steak or Golden carrots | Eats at 7 of 10 food bars or less. When you have none, it types `/ah steak stack` or `/ah golden carrot stack` and clicks the biggest listing with a fair price, also when Supplies is set to Give commands |
+| Supplies: DonutSMP or Hugo SMP | Missing blocks: first `/order` > Your Orders > Edit Order > Collect Items (Use orders), then `/ah <block> stack`, and `/ah <block>` when nobody sells whole stacks |
+| Supplies: Give commands | Missing blocks with `/give`, in whole stacks. Food still comes from `/ah` |
+| Smart inventory (on) | Once it is shopping, it goes on until every missing item is there or the inventory is full, instead of coming back for each item. With Use /sell it also makes the room for that first |
+| Use /sell (off) | When the inventory needs space: opens `/sell`, puts in every stack that the build does not need, such as empty buckets, and presses the lime or green glass pane, in whatever slot it is. **This cannot be undone.** It keeps tools, armor, food, potions, pearls, totems, shulker boxes, valuables, rare, named and enchanted items, everything the build still needs, and the support block |
 | Price limit, Buy limit | A listing is skipped when it costs more per item than the cheapest one on the page times the price limit, or more than the buy limit in total |
 | Block family | If gray concrete is above the buy limit, it buys the first colour from `/ah concrete` that fits the limits. The build then differs from the schematic |
 | Use home, Use backup home | On each layer: `/delhome N` and `/sethome N`. **This replaces the homes with these numbers.** Give commands uses `/tp` instead |
 | Layer failsafe, Layer fall Y | When your feet are more than 2 blocks below the layer: stand still and `/home N`. The backup is next if that fails, if returning 3 times does not help, or if you suffocate |
-| Support | A block that floats gets a row of this block to the nearest solid block. You remove the supports yourself |
 | Webhook | Sends the mod's chat messages to your Discord webhook, without coordinates. The address is saved as plain text in `config/autobuild.json`, so do not share that file |
 | Debug | Writes commands, menus and prices to the game log |
 
@@ -58,7 +76,16 @@ All of this is **off** until you turn it on in the menu (`B`), because it spends
 
 **Menus:** closing Collect Items closes everything. Closing Your Orders makes the server open the Orders page again, so the mod waits for that page and closes it too. Building goes on only when no menu is left. This also happens when you start or resume. Menus that you open yourself during a build are never closed: the build waits for you. The only exception is an auction or orders page within 30 seconds after the mod used one, or after start or resume.
 
-There is no `/shop` and no `/sell`.
+There is no `/shop`.
+
+### Away from the keyboard
+
+| Option | What happens |
+|---|---|
+| Background (on) | The build goes on when the game window is not in front. Normally the game would open its pause menu |
+| AFK performance (on), AFK FPS cap (15) | Fewer frames per second while it builds and the window is in the background, or after 30 seconds without a key or the mouse |
+
+Both change the game's own settings only while a build runs, and put them back afterwards.
 
 ### What the messages mean
 
@@ -67,22 +94,23 @@ There is no `/shop` and no `/sell`.
 | Stand inside an enabled schematic placement first | Walk into the schematic box. It tries again every 2 seconds |
 | You are inside multiple overlapping schematics | The mod cannot choose for you. Move to a part that only one placement covers, or disable the others in Litematica |
 | Missing 12 Oak Planks | Get the items. It goes on by itself |
-| ... has no block next to it to click on | Place any block next to it, then press `H` |
+| ... has no block next to it to click on | Place any block next to it and press `H`, or choose a Support block |
 | ... needs a supporting block first | A torch needs a wall, a lantern needs a ceiling, sand needs a floor |
 | ... needs a place to stand from where it faces the right way | See the next section. Build a step or a platform, then press `H` |
 | ... needs a block on its east or west side to click on | A sideways log copies the face it is placed on. Put a block there first |
 | ... needs a block beside or above it, because it hangs from the top | Same for upside-down stairs, top slabs and top trapdoors |
-| ... cannot be reached on foot | Build a stair or scaffold, or use Printer mode and climb yourself |
+| ... cannot be reached on foot | Turn on Jump, choose a Support block, or build a stair yourself |
+| The /sell menu has no green glass pane | This server's menu is different. Nothing was put in |
 | Could not get ...: none for sale | Nothing on the first page fits. It tries again after 30 seconds |
 | Could not get ...: /ah opened no auction house | This server may not have `/ah`. It tries again after 5 minutes |
 | Could not get ...: every listing is above your buy limit | Raise the buy limit, or turn on Block family |
 | Could not get ...: the item did not arrive | Check what happened, then press `H` twice |
-| Your inventory is full | Make room. Buying needs one empty slot |
+| Your inventory is full | Make room, or turn on Use /sell. Buying needs one empty slot |
 | No home brought you back | Walk back and press `H` |
 | Supports to remove: N | The mod placed them to build something that floats. Break them yourself |
 | Different in the world: N | The mod never breaks blocks. Remove them yourself |
 | The server undid the last 3 blocks | The area may be protected, or automation is blocked. If items look gone afterwards, move a stack in your inventory: the server then sends the real contents |
-| Turn off Easy Place in Litematica first | Easy Place changes what a click does |
+| Turn off Easy Place in Litematica first | Litematica's own Easy Place changes what a click does |
 
 ## How blocks get the right direction
 
@@ -101,14 +129,14 @@ Turns speed up, slow down and bend a little. Click spots, walking lines and paus
 
 ## Limits
 
-- It cannot fly, swim, climb ladders, or build scaffolding for itself. If it cannot get up somewhere, it stops with a message.
-- It stands only in the middle of blocks. A few turned blocks on thin, high walls need a player at the very edge: place those by hand.
+- It cannot fly, climb ladders or vines, open doors, or jump diagonally or over more than 3 blocks. If it cannot get somewhere, it stops with a message.
+- It does not build while it swims.
 - It never breaks blocks, not even wrong ones.
 - Place these by hand: water, lava, fire, lily pads, plants in pots, filled cauldrons, farmland. Text on signs and items in chests are not copied.
 - What neighbours decide is not checked: fence connections, stair corners, rail curves, redstone power.
 - It does not open chests or shulker boxes. It only looks at the first page of `/ah` and `/order`.
 - The menus and commands were tested on a test server that copies the DonutSMP menus from screenshots, not on the real server.
-- It builds every layer from the starting layer up and ignores Litematica's render layers.
+- It builds every layer from the one you stand on up and ignores Litematica's render layers.
 - A server can refuse any placement. No client mod can force it.
 
 ## Settings
@@ -139,9 +167,10 @@ Litematica and MaLiLib come from `https://masa.dy.fi/maven/sakura-ryoko`.
 | `Fit` | Which block properties count |
 | `Clicks` | Finds the spot, rotation and crouch for a block |
 | `Targets` | Picks the next block and where to stand |
-| `PathSearch`, `WorldGround`, `Walker` | Walking |
+| `PathSearch`, `WorldGround`, `Walker` | Finding a way, then walking, sprinting, swimming and jumping |
+| `EasyPlace` | Blocks that you place yourself |
 | `Aim`, `Keys`, `Stock` | Camera, keys, inventory |
-| `Supplier`, `Market` | Orders and auction house, prices |
+| `Supplier`, `Market`, `Junk` | Orders, auction house and `/sell`, prices, what may be sold |
 | `Menus`, `Typing` | Closing menus, typing commands |
 | `Homes` | Checkpoints and the layer failsafe |
 | `Webhook` | Discord messages |

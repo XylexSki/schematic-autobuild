@@ -3,11 +3,13 @@ package dev.autobuild;
 import dev.autobuild.Fit.Status;
 import dev.autobuild.Plan.Cell;
 import java.util.Arrays;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.item.BlockItem;
@@ -52,6 +54,10 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 public final class Clicks {
 	/** Look at point and click. With jump set, look along it from the start, jump, and click in the air to build below yourself. */
 	public record Click(Vec3 point, boolean sneak, Vec3 jump) {
+		/** From the eyes to the point, for a player who crouches as planned. */
+		Vec3 look(LocalPlayer player) {
+			return point.subtract(player.position().add(0, player.getEyeHeight(sneak ? Pose.CROUCHING : Pose.STANDING), 0));
+		}
 	}
 
 	private static final double JUMP_HEIGHT = 1.2;
@@ -66,28 +72,28 @@ public final class Clicks {
 	}
 
 	/** The best click for a player standing at feet, or null. */
-	public static Click find(LocalPlayer player, Plan plan, Cell cell, Vec3 feet, ItemStack stack, boolean preferSneak) {
+	public static Click find(LocalPlayer player, Cell cell, Vec3 feet, ItemStack stack, boolean preferSneak) {
 		boolean mustStand = cell.status == Status.CLICK || player.getAbilities().flying;
-		Click click = findWith(player, plan, cell, feet, stack, preferSneak && !mustStand);
-		return click != null || mustStand ? click : findWith(player, plan, cell, feet, stack, !preferSneak);
+		Click click = findWith(player, cell, feet, stack, preferSneak && !mustStand);
+		return click != null || mustStand ? click : findWith(player, cell, feet, stack, !preferSneak);
 	}
 
-	private static Click findWith(LocalPlayer player, Plan plan, Cell cell, Vec3 feet, ItemStack stack, boolean sneak) {
+	private static Click findWith(LocalPlayer player, Cell cell, Vec3 feet, ItemStack stack, boolean sneak) {
 		Vec3 eye = feet.add(0, player.getEyeHeight(sneak ? Pose.CROUCHING : Pose.STANDING), 0);
 		if (eye.distanceToSqr(Vec3.atCenterOf(cell.pos)) > Mth.square(player.blockInteractionRange() + 1.8) || isUnsupported(player.level(), cell)) {
 			return null;
 		}
-		Click click = findAt(player, plan, cell, feet, eye, stack, sneak, SPOTS);
-		return click == null && Fit.hasDirection(cell.wanted) ? findAt(player, plan, cell, feet, eye, stack, sneak, EDGE_SPOTS) : click;
+		Click click = findAt(player, cell, feet, eye, stack, sneak, SPOTS);
+		return click == null && Fit.hasDirection(cell.wanted) ? findAt(player, cell, feet, eye, stack, sneak, EDGE_SPOTS) : click;
 	}
 
-	private static Click findAt(LocalPlayer player, Plan plan, Cell cell, Vec3 feet, Vec3 eye, ItemStack stack, boolean sneak, double[] spots) {
-		Click click = findOn(player, plan, cell, feet, eye, stack, sneak, cell.pos, null, spots);
+	private static Click findAt(LocalPlayer player, Cell cell, Vec3 feet, Vec3 eye, ItemStack stack, boolean sneak, double[] spots) {
+		Click click = findOn(player, cell, feet, eye, stack, sneak, cell.pos, null, spots);
 		if (click != null || cell.status == Status.CLICK) {
 			return click;
 		}
 		for (Direction side : Direction.values()) {
-			click = findOn(player, plan, cell, feet, eye, stack, sneak, cell.pos.relative(side), side.getOpposite(), spots);
+			click = findOn(player, cell, feet, eye, stack, sneak, cell.pos.relative(side), side.getOpposite(), spots);
 			if (click != null) {
 				return click;
 			}
@@ -96,7 +102,7 @@ public final class Clicks {
 	}
 
 	/** Tries spots on one block, on one face or, when face is null, on all of them. */
-	private static Click findOn(LocalPlayer player, Plan plan, Cell cell, Vec3 feet, Vec3 eye, ItemStack stack, boolean sneak, BlockPos target, Direction face, double[] spots) {
+	private static Click findOn(LocalPlayer player, Cell cell, Vec3 feet, Vec3 eye, ItemStack stack, boolean sneak, BlockPos target, Direction face, double[] spots) {
 		Level level = player.level();
 		BlockState state = level.getBlockState(target);
 		if (state.isAir() || !sneak && cell.status != Status.CLICK && opensOnClick(level, target, state)) {
@@ -110,11 +116,11 @@ public final class Clicks {
 				for (double u : spots) {
 					for (double v : spots) {
 						Vec3 point = spot(box, side, u, v).add(target.getX(), target.getY(), target.getZ());
-						if (canClick(player, plan, cell, feet, eye, stack, sneak, target, side, point)) {
+						if (canClick(player, cell, feet, eye, stack, sneak, target, side, point)) {
 							double scatterU = (player.getRandom().nextDouble() * 2 - 1) * SCATTER;
 							double scatterV = (player.getRandom().nextDouble() * 2 - 1) * SCATTER;
 							Vec3 near = spot(box, side, u + scatterU, v + scatterV).add(target.getX(), target.getY(), target.getZ());
-							return new Click(canClick(player, plan, cell, feet, eye, stack, sneak, target, side, near) ? near : point, sneak, null);
+							return new Click(canClick(player, cell, feet, eye, stack, sneak, target, side, near) ? near : point, sneak, null);
 						}
 					}
 				}
@@ -123,18 +129,18 @@ public final class Clicks {
 		return null;
 	}
 
-	private static boolean canClick(LocalPlayer player, Plan plan, Cell cell, Vec3 feet, Vec3 eye, ItemStack stack, boolean sneak, BlockPos target, Direction side, Vec3 point) {
+	private static boolean canClick(LocalPlayer player, Cell cell, Vec3 feet, Vec3 eye, ItemStack stack, boolean sneak, BlockPos target, Direction side, Vec3 point) {
 		Vec3 look = point.subtract(eye);
 		if (look.dot(side.getUnitVec3()) >= 0 || look.length() > player.blockInteractionRange() - 0.05) {
 			return false;
 		}
 		BlockHitResult hit = player.level().clip(new ClipContext(eye, point.add(look.normalize().scale(0.05)), ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
 		return hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(target) && hit.getDirection() == side
-			&& gives(player, plan, cell, feet, hit, stack, sneak, yaw(look), pitch(look));
+			&& gives(player, cell, feet, hit, stack, sneak, yaw(look), pitch(look));
 	}
 
 	/** The click for the block space the player stands in, or null. */
-	public static Click findBelow(LocalPlayer player, Plan plan, Cell cell, Vec3 feet, ItemStack stack) {
+	public static Click findBelow(LocalPlayer player, Cell cell, Vec3 feet, ItemStack stack) {
 		Vec3 top = feet.add(0, JUMP_HEIGHT, 0);
 		if (cell.status == Status.CLICK || isUnsupported(player.level(), cell)
 			|| !player.level().noCollision(player, player.getDimensions(Pose.STANDING).makeBoundingBox(feet.add(0, 0.01, 0)).expandTowards(0, JUMP_HEIGHT, 0))) {
@@ -146,7 +152,7 @@ public final class Clicks {
 				// Almost straight down, but still clearly towards one side.
 				Vec3 look = new Vec3(side.getStepX() * 0.1, -1, side.getStepZ() * 0.1);
 				BlockHitResult hit = player.level().clip(new ClipContext(eye, eye.add(look.scale(4)), ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
-				if (hit.getType() == HitResult.Type.BLOCK && gives(player, plan, cell, top, hit, stack, sneak, yaw(look), pitch(look))) {
+				if (hit.getType() == HitResult.Type.BLOCK && gives(player, cell, top, hit, stack, sneak, yaw(look), pitch(look))) {
 					return new Click(hit.getLocation(), sneak, look);
 				}
 			}
@@ -163,7 +169,7 @@ public final class Clicks {
 	}
 
 	/** Asks the game what this click would place, for a player at feet with this rotation, and compares it with the plan. */
-	public static boolean gives(LocalPlayer player, Plan plan, Cell cell, Vec3 feet, BlockHitResult hit, ItemStack stack, boolean sneak, float yaw, float pitch) {
+	public static boolean gives(LocalPlayer player, Cell cell, Vec3 feet, BlockHitResult hit, ItemStack stack, boolean sneak, float yaw, float pitch) {
 		if (cell.status == Status.CLICK) {
 			return !sneak && hit.getBlockPos().equals(cell.pos);
 		}
@@ -191,7 +197,7 @@ public final class Clicks {
 			player.input.keyPresses = oldInput;
 			player.setBoundingBox(oldBox);
 		}
-		if (result == null || !Fit.isStep(level.getBlockState(cell.pos), cell.wanted, result, plan.isChestPartnerPlaced(cell))) {
+		if (result == null || !Fit.isStep(level.getBlockState(cell.pos), cell.wanted, result, Fit.isChestPartnerPlaced(level, cell.pos, cell.wanted))) {
 			return false;
 		}
 		// The game looks entities up by section, so it can miss a player who is only imagined at feet.
@@ -234,7 +240,7 @@ public final class Clicks {
 		if (!cell.wanted.canSurvive(level, cell.pos)) {
 			return "needs a supporting block first";
 		}
-		if (isEmpty(level, cell.pos) && isAlone(level, cell.pos)) {
+		if (isFloating(level, cell.pos)) {
 			return "has no block next to it to click on";
 		}
 		if (!level.isUnobstructed(cell.wanted, cell.pos, CollisionContext.empty())) {
@@ -250,6 +256,31 @@ public final class Clicks {
 			return "needs a block on its " + axis.getPositive().getName() + " or " + axis.getNegative().getName() + " side to click on";
 		}
 		return Fit.hasDirection(cell.wanted) ? "needs a place to stand from where it faces the right way" : "cannot be reached on foot";
+	}
+
+	/** Clicks with the item in hand when the crosshair is right for this block. False when something moved in between. */
+	static boolean click(LocalPlayer player, Cell cell, boolean sneak) {
+		Minecraft mc = Minecraft.getInstance();
+		mc.gameRenderer.pick(1);
+		if (!(mc.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK
+			|| !gives(player, cell, player.position(), hit, player.getMainHandItem(), sneak, player.getYRot(), player.getXRot())) {
+			return false;
+		}
+		if (mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit) instanceof InteractionResult.Success success
+			&& success.swingSource() == InteractionResult.SwingSource.CLIENT) {
+			player.swing(InteractionHand.MAIN_HAND);
+		}
+		return true;
+	}
+
+	/** No click can put a block here. */
+	static boolean isFloating(Level level, BlockPos pos) {
+		return isEmpty(level, pos) && isAlone(level, pos);
+	}
+
+	/** Something around that a support can be clicked on. Grass and flowers would only be replaced. */
+	static boolean isHeld(Level level, BlockPos pos) {
+		return Arrays.stream(Direction.values()).map(pos::relative).anyMatch(side -> !isEmpty(level, side) && !level.getBlockState(side).canBeReplaced());
 	}
 
 	/** Nothing around that could be clicked on. */

@@ -1,8 +1,10 @@
 package dev.autobuild;
 
+import dev.autobuild.Clicks.Click;
 import java.util.Random;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.util.Mth;
+import net.minecraft.world.phys.Vec3;
 
 /** Turns the player's camera a bit every tick. The rotation is real: the server gets the same one the player sees. */
 public final class Aim {
@@ -102,6 +104,14 @@ public final class Aim {
 		double dPitch = (goalPitch - fromPitch) * part;
 		toYaw = offAxis(fromYaw + (float) (dYaw * Math.cos(angle) - dPitch * Math.sin(angle)));
 		toPitch = Mth.clamp(fromPitch + (float) (dYaw * Math.sin(angle) + dPitch * Math.cos(angle)), -MAX_PITCH, MAX_PITCH);
+	}
+
+	/** Turns to a click. True once the player looks there and crouches as planned, and the server has known it for this many ticks. */
+	boolean at(LocalPlayer player, Click click, double speedUp, int holdTicks) {
+		Vec3 look = click.look(player);
+		look(player, Clicks.yaw(look), Clicks.pitch(look), speedUp);
+		return player.getLastSentInput().shift() == click.sneak() && Math.abs(player.getEyeY() + look.y - click.point().y) < 0.01 && left(player) < 3
+			&& held >= holdTicks;
 	}
 
 	/** Degrees to turn in this tick. before is the step of the last tick, or 0 for a camera at rest. */

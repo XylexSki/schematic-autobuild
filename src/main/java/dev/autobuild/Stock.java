@@ -4,6 +4,7 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Random;
 import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.player.LocalPlayer;
@@ -35,7 +36,17 @@ final class Stock {
 	}
 
 	boolean has(LocalPlayer player, Item item) {
-		return player.hasInfiniteMaterials() || count(player, item) > 0;
+		return player.hasInfiniteMaterials() || find(player, stack -> stack.is(item)) >= 0;
+	}
+
+	/** The first inventory slot with such a stack, or -1. The hotbar comes first. */
+	static int find(LocalPlayer player, Predicate<ItemStack> fits) {
+		for (int slot = 0; slot < Inventory.INVENTORY_SIZE; slot++) {
+			if (fits.test(player.getInventory().getItem(slot))) {
+				return slot;
+			}
+		}
+		return -1;
 	}
 
 	static int count(LocalPlayer player, Item item) {
@@ -78,14 +89,16 @@ final class Stock {
 
 	/** Returns true when the item is in the main hand. Otherwise it starts to fetch it. */
 	boolean hold(LocalPlayer player, Item item) {
-		if (player.getMainHandItem().is(item)) {
+		return hold(player, item, stack -> stack.is(item));
+	}
+
+	/** For stacks that the item alone does not describe, such as potions. */
+	boolean hold(LocalPlayer player, Item item, Predicate<ItemStack> fits) {
+		if (fits.test(player.getMainHandItem())) {
 			return true;
 		}
 		Inventory inventory = player.getInventory();
-		int slot = -1;
-		for (int i = Inventory.INVENTORY_SIZE - 1; i >= 0; i--) {
-			slot = inventory.getItem(i).is(item) ? i : slot;
-		}
+		int slot = find(player, fits);
 		if (slot >= 0 && slot < HOTBAR) {
 			select(player, slot);
 		} else if (slot < 0 && player.hasInfiniteMaterials()) {
@@ -110,13 +123,11 @@ final class Stock {
 		if (!player.getOffhandItem().isEmpty() || player.hasInfiniteMaterials()) {
 			return false;
 		}
-		for (int slot = 0; slot < Inventory.INVENTORY_SIZE; slot++) {
-			if (player.getInventory().getItem(slot).is(Items.TOTEM_OF_UNDYING)) {
-				move(player, Items.TOTEM_OF_UNDYING, slot, InventoryMenu.SHIELD_SLOT, Inventory.SLOT_OFFHAND);
-				return true;
-			}
+		int slot = find(player, stack -> stack.is(Items.TOTEM_OF_UNDYING));
+		if (slot >= 0) {
+			move(player, Items.TOTEM_OF_UNDYING, slot, InventoryMenu.SHIELD_SLOT, Inventory.SLOT_OFFHAND);
 		}
-		return false;
+		return slot >= 0;
 	}
 
 	private void select(LocalPlayer player, int slot) {

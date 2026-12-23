@@ -1,8 +1,10 @@
 package dev.autobuild;
 
 import java.util.Set;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.PlaceOnWaterBlockItem;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.DoorBlock;
@@ -119,6 +121,10 @@ public final class Fit {
 		}
 		int left = itemsMissing(result, wanted);
 		return left >= 0 && left < itemsMissing(now, wanted);
+	}
+
+	public static boolean isChestPartnerPlaced(Level level, BlockPos pos, BlockState wanted) {
+		return wanted.getBlock() instanceof ChestBlock && level.getBlockState(pos.relative(ChestBlock.getConnectedDirection(wanted))).is(wanted.getBlock());
 	}
 
 	/** A chest waiting for its other half is right so far. */

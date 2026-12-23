@@ -95,8 +95,8 @@ public final class Config {
 			+ " blocks with a direction the right way, from anywhere. On servers an anti-cheat may notice that. Hoppers are left to you.");
 	public final Choice<View> easyView = new Choice<>("easyPlaceOnServers", "Easy place on servers", View.QUICK,
 		"How easy place turns a block when your own view does not fit. Quick and Slow only tell the server another view and leave your camera alone; Slow waits"
-			+ " longer. Turn camera really looks there. Real clicks only places what you could place by hand from here. It moves on by itself when the server"
-			+ " turns a block the wrong way.");
+			+ " longer. Turn camera really looks there. Real clicks only places what you could place by hand from here, because some servers take no other clicks. It moves on by itself when"
+			+ " the server turns a block the wrong way or takes it back.");
 	public final Bool teamwork = new Bool("teamwork", "Teamwork", false,
 		"Split each layer like a pizza between you and the players close to the build. You do your slice first, then help with the rest.");
 	public final Bool alwaysShift = new Bool("alwaysShift", "Always shift", true,

@@ -17,6 +17,7 @@ import fi.dy.masa.litematica.selection.Box;
 import fi.dy.masa.litematica.world.SchematicWorldHandler;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -35,6 +36,7 @@ import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Gui;
 import net.minecraft.client.gui.components.AbstractScrollArea;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.EditBox;
@@ -49,6 +51,7 @@ import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.PackType;
 import net.minecraft.util.Mth;
@@ -999,6 +1002,23 @@ public final class BuildTest implements FabricClientGameTest {
 			check(easyView() == Config.View.QUICK, "changed the setting although no block was turned");
 			return;
 		}
+		if (trouble == HardServer.Trouble.STRICT) {
+			clicks(HardServer.Trouble.NONE, view, "piston[facing=down]", 1, "piston[facing=down]");
+			// Only looking up at it from below would be a real click. The second refusal says so.
+			clicks(trouble, view, "piston[facing=down]", 1, "air");
+			check(easyView() == Config.View.QUICK, "changed the setting after one block");
+			clicks(trouble, view, "piston[facing=down]", 1, "air");
+			check(easyView() == Config.View.REAL, "stays with " + easyView());
+			check(overlay().contains("stand lower and look up"), "says " + overlay());
+			view = Config.View.REAL;
+			for (String wanted : List.of("piston[facing=up]", "piston[facing=east]", "observer[facing=west]", "oak_stairs[facing=west]", "stone")) {
+				clicks(trouble, view, wanted, 4, wanted);
+			}
+			clicks(trouble, view, "piston[facing=west]", 4, "air");
+			check(overlay().contains("look east") || overlay().contains("Stand at"), "says " + overlay());
+			System.out.println("PASSED trouble " + trouble);
+			return;
+		}
 		if (trouble == HardServer.Trouble.OLD_VIEW) {
 			// Nothing can know that before the first block.
 			clicks(trouble, view, "piston[facing=down]", 1, "piston[facing=east]");
@@ -1018,6 +1038,18 @@ public final class BuildTest implements FabricClientGameTest {
 			clicks(trouble, Config.View.REAL, "piston[facing=down]", 2, "air");
 		}
 		System.out.println("PASSED trouble " + trouble);
+	}
+
+	private String overlay() {
+		return context.computeOnClient(mc -> {
+			try {
+				Field field = Gui.class.getDeclaredField("overlayMessageString");
+				field.setAccessible(true);
+				return field.get(mc.gui) instanceof Component text ? text.getString() : "";
+			} catch (ReflectiveOperationException e) {
+				throw new AssertionError(e);
+			}
+		});
 	}
 
 	private Config.View easyView() {

@@ -14,6 +14,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.BlockItem;
@@ -41,8 +42,12 @@ final class EasyPlace {
 	private static final int REST_TICKS = 6;
 	/** For a connection or server that hangs. */
 	private static final int ANSWER_TICKS = 60;
+	/** A block that the server takes back may still come this much later. */
+	private static final int LATE_TICKS = 40;
 	private static final int SLOW_TICKS = 12;
 	private static final int TRIES = 3;
+	/** One block taken back may have another reason, such as somebody standing there. */
+	private static final int REFUSALS = 2;
 	private static final int HINT_RANGE = 4;
 
 	private final Minecraft mc = Minecraft.getInstance();
@@ -66,7 +71,10 @@ final class EasyPlace {
 	/** What was there before the click, until the server has answered. Null when that does not matter. */
 	private BlockState before;
 	private int answered;
-	private int tries;
+	/** Whether the player really looks at what is clicked. Some servers take no other clicks. */
+	private boolean real;
+	/** How many clicks in a row that were not real the server took back. */
+	private int refusals;
 	/** Whether the camera has to turn back. */
 	private boolean aimed;
 	private float yaw;
@@ -153,10 +161,12 @@ final class EasyPlace {
 	void start(LocalPlayer player) {
 		holding = true;
 		rest = 0;
-		tries = 0;
+		wait = 0;
 		denied = 0;
+		click = null;
+		turned = null;
+		placed = false;
 		aimed = false;
-		begin();
 		yaw = player.getYRot();
 		pitch = player.getXRot();
 		if (Configs.Generic.EASY_PLACE_MODE.getBooleanValue()) {
@@ -164,13 +174,6 @@ final class EasyPlace {
 		} else if (!stock.has(player, cell.item)) {
 			giveUp("You have no " + new ItemStack(cell.item).getItemName().getString());
 		}
-	}
-
-	private void begin() {
-		wait = 0;
-		click = null;
-		turned = null;
-		placed = false;
 	}
 
 	void tick(LocalPlayer player) {
@@ -232,6 +235,7 @@ final class EasyPlace {
 		BlockHitResult hit = click == null && turned == null ? Clicks.crosshair(player, cell, sneak) : null;
 		if (hit != null) {
 			// It already is right.
+			real = true;
 			if (!exact || aim.held() >= holdTicks()) {
 				Clicks.use(player, hit);
 				done(player, exact, now);
@@ -252,6 +256,7 @@ final class EasyPlace {
 				giveUp(hint(player));
 				return;
 			}
+			real = click != null;
 		}
 		keys.sneak(turned != null ? turned.sneak() : click.sneak());
 		view = turned != null && tells() ? turned.view() : null;
@@ -306,9 +311,7 @@ final class EasyPlace {
 		BlockState now = player.level().getBlockState(cell.pos);
 		boolean open = mc.level.getBlockStatePredictionHandler().serverVerifiedStates.containsKey(cell.pos.asLong());
 		answered = open ? 0 : answered + 1;
-		// A block that comes back as it was may still be placed a moment later.
-		int late = holdTicks() * 5 / 2 + Builder.ticks(Math.max(0, ping(player)));
-		if (++wait < ANSWER_TICKS && (open || now == before && answered < late)) {
+		if (++wait < ANSWER_TICKS && (open || now == before && answered < LATE_TICKS)) {
 			return;
 		}
 		boolean refused = now == before;
@@ -316,17 +319,26 @@ final class EasyPlace {
 		AutoBuild.debug("Easy place: the server has {} after {} ticks, wanted {}", now, wait, cell.wanted);
 		before = null;
 		wait = Math.min(wait, AGAIN_TICKS);
-		if (refused && ++tries < TRIES) {
-			// The view stays, so the next try is quick.
-			begin();
-			return;
-		}
 		view = null;
 		letGo();
+		if (!real) {
+			refusals = refused ? refusals + 1 : 0;
+		}
+		if (refused || wrong) {
+			// Without Debug too, to find out what a server does.
+			AutoBuild.LOG.info("Easy place: {} became {} with {}, real view {}, server {}", cell.wanted, now, mode(), real, player.connection.serverBrand());
+		}
 		if (refused) {
 			again = false;
-			chat.accept("The server took this block back " + TRIES + " times. You may not be allowed to build here, or it only takes clicks that match your view."
-				+ " For those servers set Easy place on servers to Real clicks");
+			if (real) {
+				chat.accept("The server took this block back. You may not be allowed to build here");
+			} else if (refusals < REFUSALS) {
+				chat.accept("The server took this block back. Press use again");
+			} else {
+				refusals = 0;
+				saferView(View.REAL, "The server took this block back again. It seems to take only clicks on what you really look at, or you may not build here.");
+				mc.gui.setOverlayMessage(Component.literal(hint(player)), false);
+			}
 		} else if (wrong) {
 			again = false;
 			saferView(View.values()[Math.min(mode().ordinal() + 1, View.REAL.ordinal())], "The server turned this block the wrong way. Break it and press use again.");
@@ -402,11 +414,22 @@ final class EasyPlace {
 		WorldGround ground = new WorldGround(player);
 		BlockPos feet = player.blockPosition();
 		ItemStack stack = player.getMainHandItem();
-		return StreamSupport.stream(BlockPos.withinManhattan(feet, HINT_RANGE, 1, HINT_RANGE).spliterator(), false).map(BlockPos::immutable)
+		return StreamSupport.stream(BlockPos.withinManhattan(feet, HINT_RANGE, HINT_RANGE, HINT_RANGE).spliterator(), false).map(BlockPos::immutable)
 			.filter(pos -> !Double.isNaN(ground.floor(pos.getX(), pos.getY(), pos.getZ())))
 			.sorted(Comparator.comparingDouble(pos -> pos.distSqr(feet)))
 			.filter(pos -> Clicks.find(player, cell, new Vec3(pos.getX() + 0.5, ground.floor(pos.getX(), pos.getY(), pos.getZ()), pos.getZ() + 0.5), stack, false) != null)
 			.findFirst().map(pos -> "This block cannot be placed from here. Stand at " + pos.toShortString())
-			.orElseGet(() -> "This block " + Clicks.whyNot(player.level(), cell));
+			.orElseGet(() -> "This block " + whyNot(player, stack));
+	}
+
+	private String whyNot(LocalPlayer player, ItemStack stack) {
+		Vec2 own = player.getRotationVector();
+		Turned any = Clicks.findTurned(player, cell, stack, false, own);
+		if (any == null || any.view().equals(own)) {
+			return Clicks.whyNot(player.level(), cell);
+		}
+		float pitch = any.view().x;
+		return "only faces the right way when you " + (pitch < -45 ? "stand lower and look up at it" : pitch > 45 ? "stand higher and look down at it"
+			: "look " + Direction.fromYRot(any.view().y).getName() + " at it");
 	}
 }

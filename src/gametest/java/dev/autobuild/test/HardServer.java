@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.Connection;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -20,6 +21,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.PositionMoveRotation;
 import net.minecraft.world.entity.Relative;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 
@@ -41,7 +43,9 @@ final class HardServer {
 		/** The server uses the view from some ticks before the click. */
 		OLD_VIEW,
 		/** The player may not build here. */
-		REFUSED
+		REFUSED,
+		/** The server refuses a click on a block that the player does not look at, as anti-cheats do. */
+		STRICT
 	}
 
 	private static final int LATE_TICKS = 3;
@@ -63,7 +67,7 @@ final class HardServer {
 			if (replay || !(player instanceof ServerPlayer onServer)) {
 				return InteractionResult.PASS;
 			}
-			if (trouble == Trouble.REFUSED) {
+			if (trouble == Trouble.REFUSED || trouble == Trouble.STRICT && !isLookedAt(onServer, hit.getBlockPos())) {
 				return InteractionResult.FAIL;
 			}
 			if (trouble == Trouble.OLD_VIEW) {
@@ -109,6 +113,11 @@ final class HardServer {
 				Thread.currentThread().interrupt();
 			}
 		}
+	}
+
+	private static boolean isLookedAt(ServerPlayer player, BlockPos pos) {
+		Vec3 eye = player.getEyePosition();
+		return new AABB(pos).clip(eye, eye.add(player.getViewVector(1).scale(player.blockInteractionRange()))).isPresent();
 	}
 
 	private static void turn(ServerPlayer player, Vec2 view) {

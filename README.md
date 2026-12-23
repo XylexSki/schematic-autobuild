@@ -14,7 +14,7 @@ You need Java 21 and these mods for 1.21.11 in your `mods` folder:
 | Fabric API | 0.141.7+1.21.11 | Keys, HUD, tick events |
 | Litematica | 0.26.17 | Loads schematics and shows them in the world |
 | MaLiLib | 0.27.21 | Litematica needs it |
-| `autobuild-1.5.0.jar` | | This mod |
+| `autobuild-1.5.1.jar` | | This mod |
 
 The server needs nothing.
 
@@ -54,6 +54,8 @@ If a small turn of the camera gives the right direction, it turns you, clicks, a
 
 On a server this can be noticed: for a moment the view and the click do not match. Nothing hides that, and an anti-cheat may undo the block or flag you. Only use it where the rules allow it. In single player it does not matter.
 
+**Some servers only take a click on a block that you really look at.** There, "from anywhere" is not possible: an upside-down piston needs you to stand lower and look up at it, just as by hand. The server decides that, and the mod does not try to get around it. After two refused blocks it changes to Real clicks, and tells you where to stand or where to look for each block that does not fit from your spot.
+
 On a server, easy place checks each block with a direction after the click. If it faces the wrong way, the mod tells you in chat and changes **Easy place on servers** to the next step. Break the block and press use again. You can also choose the step yourself:
 
 | Easy place on servers | What happens |
@@ -61,9 +63,9 @@ On a server, easy place checks each block with a direction after the click. If i
 | Quick (default) | Only the server is told the view, about a quarter of a second before the click |
 | Slow | The same, but it waits longer. For servers that notice a new view late |
 | Turn camera | Your camera really turns, for servers that undo a sudden view change |
-| Real clicks | Only places what you could place by hand from where you stand, and otherwise tells you where to stand. For servers that take the block back |
+| Real clicks | Only places what you could place by hand from where you stand, and otherwise tells you where to stand or look. For servers that take the block back |
 
-The step counts for every server until you change it. If blocks still face the wrong way, turn on Debug, place one, and look for the `Easy place` lines in `logs/latest.log`.
+The step counts for every server until you change it. Refused and wrong blocks are noted as `Easy place` in `logs/latest.log`; with Debug on, every click is.
 
 It places nothing, and says why, when the block has nothing to hold on to, something is in the way, or it is out of reach. Blocks that touch no other block are left out too. While you ride something, only the small camera turn works. If your hand holds something that is not a block, use works as always.
 
@@ -127,7 +129,9 @@ Both change the game's own settings only while a build runs, and put them back a
 | The server undid the last 3 blocks | The area may be protected, or automation is blocked. If items look gone afterwards, move a stack in your inventory: the server then sends the real contents |
 | Turn off Easy Place in Litematica first | Litematica's own Easy Place changes what a click does |
 | The server turned this block the wrong way | Break it and press use again. Easy place has already changed to the next step, see [Easy place](#easy-place) |
-| The server took this block back 3 times | You may not be allowed to build there. If you are, set Easy place on servers to Real clicks |
+| The server took this block back | Press use once more. You may also not be allowed to build there |
+| It seems to take only clicks on what you really look at | Easy place has changed to Real clicks. Follow the hint above the hotbar, see [Easy place](#easy-place). If you just were in a protected area, set it back to Quick |
+| This block only faces the right way when you ... | Stand and look as it says, then press use |
 | The server did not take the right view in time | Something keeps turning you, such as the server or another mod. Try again, or choose another step |
 
 ## How blocks get the right direction

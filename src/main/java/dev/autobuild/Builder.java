@@ -40,6 +40,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 
 /** Runs one build from start to finish. Everything happens on the client tick, through normal player actions. */
@@ -336,6 +337,11 @@ public final class Builder {
 		if ((state == State.RUNNING || easyPlace.isBusy()) && mc.player != null) {
 			aim.frame(mc.player, mc.getDeltaTracker().getGameTimeDeltaPartialTick(false));
 		}
+	}
+
+	/** What the game has to tell the server as the player's view instead of the camera's, or null. */
+	public Vec2 view() {
+		return easyPlace.view();
 	}
 
 	public void tick() {

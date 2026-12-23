@@ -1,6 +1,7 @@
 package dev.autobuild;
 
 import dev.autobuild.Clicks.Click;
+import dev.autobuild.Clicks.Turned;
 import dev.autobuild.Fit.Status;
 import dev.autobuild.Plan.Cell;
 import fi.dy.masa.litematica.config.Configs;
@@ -19,11 +20,13 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.HopperBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * The player looks at a missing block of a schematic and presses use. This takes the right item, really turns the camera until the
- * block faces the right way, clicks, and turns back.
+ * The player looks at a missing block of a schematic and presses use. This takes the right item, turns the camera until the block
+ * faces the right way, clicks, and turns back. When no real view from here is right, the camera stays, and only the server is told
+ * the view that the block needs, until the click.
  */
 final class EasyPlace {
 	private static final int JOB_TICKS = 100;
@@ -39,8 +42,14 @@ final class EasyPlace {
 	private final Stock stock;
 	private Cell cell;
 	private Click click;
+	/** The click with a view that only the server is told. */
+	private Turned turned;
+	/** How many ticks the game has sent the view of turned. */
+	private int told;
 	private Vec3 from;
 	private boolean placed;
+	/** Whether the camera has to turn back. */
+	private boolean aimed;
 	private float yaw;
 	private float pitch;
 	/** From the first block until the player lets go, the game itself must not use the key. */
@@ -58,9 +67,15 @@ final class EasyPlace {
 		return cell != null;
 	}
 
+	/** What the game has to send as the player's view in this tick, or null for the real one. */
+	Vec2 view() {
+		return turned == null ? null : turned.view();
+	}
+
 	void stop() {
 		if (cell != null || holding) {
 			cell = null;
+			turned = null;
 			holding = false;
 			stock.cancel();
 			aim.stop();
@@ -91,6 +106,7 @@ final class EasyPlace {
 		wait = 0;
 		click = null;
 		placed = false;
+		aimed = false;
 		yaw = player.getYRot();
 		pitch = player.getXRot();
 		if (Configs.Generic.EASY_PLACE_MODE.getBooleanValue()) {
@@ -114,8 +130,10 @@ final class EasyPlace {
 		if (mc.screen != null || !player.isAlive()) {
 			stop();
 		} else if (placed) {
-			aim.look(player, yaw, pitch, config.facingSpeed.lo());
-			if (++wait >= AGAIN_TICKS && (aim.left(player) < 1 || wait > BACK_TICKS)) {
+			if (aimed) {
+				aim.look(player, yaw, pitch, config.facingSpeed.lo());
+			}
+			if (++wait >= AGAIN_TICKS && (!aimed || aim.left(player) < 1 || wait > BACK_TICKS)) {
 				cell = null;
 				aim.stop();
 			}
@@ -134,22 +152,43 @@ final class EasyPlace {
 			return;
 		}
 		boolean sneak = player.isShiftKeyDown();
-		if (click == null && Clicks.click(player, cell, sneak)) {
-			// It already was right.
-			done();
-			return;
-		}
-		if (click == null || from.distanceTo(player.position()) > 0.05) {
+		boolean exact = Fit.hasDirection(cell.wanted);
+		BlockHitResult hit = click == null && turned == null ? Clicks.crosshair(player, cell, sneak) : null;
+		if (hit != null) {
+			// It already is right.
+			if (!exact || aim.held() >= Builder.FACING_TICKS) {
+				Clicks.use(player, hit);
+				done();
+				return;
+			}
+			// But the player just turned, and the server does not know this view yet.
 			from = player.position();
-			click = Clicks.find(player, cell, from, player.getMainHandItem(), sneak);
-			if (click == null) {
+			turned = new Turned(hit, sneak, player.getRotationVector());
+			told = 0;
+		}
+		if (click == null && turned == null || from.distanceTo(player.position()) > 0.05) {
+			from = player.position();
+			click = turned != null ? null : Clicks.find(player, cell, from, player.getMainHandItem(), sneak);
+			turned = click != null ? null : turn(player, sneak);
+			if (click == null && turned == null) {
 				giveUp(hint(player));
 				return;
 			}
 		}
+		if (turned != null) {
+			keys.sneak(turned.sneak());
+			if (told++ >= Builder.FACING_TICKS && player.getLastSentInput().shift() == turned.sneak()) {
+				if (Clicks.click(player, cell, turned)) {
+					done();
+				} else {
+					turned = null;
+				}
+			}
+			return;
+		}
 		keys.sneak(click.sneak());
-		boolean turned = Fit.hasDirection(cell.wanted);
-		if (aim.at(player, click, turned ? config.facingSpeed.lo() : 1, turned ? Builder.FACING_TICKS : 0)) {
+		aimed = true;
+		if (aim.at(player, click, exact ? config.facingSpeed.lo() : 1, exact ? Builder.FACING_TICKS : 0)) {
 			if (Clicks.click(player, cell, click.sneak())) {
 				done();
 			} else {
@@ -158,14 +197,25 @@ final class EasyPlace {
 		}
 	}
 
+	/** Any view that is right. Keeps the one that the server was already told, if it still is. */
+	private Turned turn(LocalPlayer player, boolean sneak) {
+		Vec2 view = view();
+		Turned next = Clicks.findTurned(player, cell, player.getMainHandItem(), sneak, view == null ? player.getRotationVector() : view);
+		if (view == null || next != null && !next.view().equals(view)) {
+			told = 0;
+		}
+		return next;
+	}
+
 	private void done() {
 		placed = true;
 		wait = 0;
 		letGo();
 	}
 
-	/** All keys but use, which the player may still hold for the next block. */
+	/** The real view, and all keys but use, which the player may still hold for the next block. */
 	private void letGo() {
+		turned = null;
 		keys.release();
 		keys.use(false);
 	}
@@ -198,7 +248,7 @@ final class EasyPlace {
 		return found == null || found.wanted.getBlock() instanceof HopperBlock ? null : found;
 	}
 
-	/** Tells where to stand when no view from here gives the right direction. */
+	/** Tells where to stand, or what is missing, when no click from here gives the right block. */
 	private String hint(LocalPlayer player) {
 		WorldGround ground = new WorldGround(player);
 		BlockPos feet = player.blockPosition();
@@ -207,7 +257,7 @@ final class EasyPlace {
 			.filter(pos -> !Double.isNaN(ground.floor(pos.getX(), pos.getY(), pos.getZ())))
 			.sorted(Comparator.comparingDouble(pos -> pos.distSqr(feet)))
 			.filter(pos -> Clicks.find(player, cell, new Vec3(pos.getX() + 0.5, ground.floor(pos.getX(), pos.getY(), pos.getZ()), pos.getZ() + 0.5), stack, false) != null)
-			.findFirst().map(pos -> "This block only gets the right direction from another spot. Stand at " + pos.toShortString())
-			.orElse("No spot near you gives this block the right direction");
+			.findFirst().map(pos -> "This block cannot be placed from here. Stand at " + pos.toShortString())
+			.orElseGet(() -> "This block " + Clicks.whyNot(player.level(), cell));
 	}
 }

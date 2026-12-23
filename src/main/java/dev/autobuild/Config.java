@@ -75,8 +75,8 @@ public final class Config {
 	public final Choice<Mode> mode = new Choice<>("buildMode", "Build mode", Mode.AUTO,
 		"Auto walks and builds upward from the layer you stand on. Printer never walks: you move, it aims and builds what is in reach.");
 	public final Bool easyPlace = new Bool("easyPlace", "Easy place", false,
-		"While no build is running: look at a missing block of the schematic and press use. It takes the right item and turns pistons, observers and other"
-			+ " blocks with a direction the right way. Hoppers are left to you.");
+		"While no build is running: look at a missing block of the schematic and press use. It takes the right item and places pistons, observers and other"
+			+ " blocks with a direction the right way, from anywhere. On servers an anti-cheat may notice that. Hoppers are left to you.");
 	public final Bool teamwork = new Bool("teamwork", "Teamwork", false,
 		"Split each layer like a pizza between you and the players close to the build. You do your slice first, then help with the rest.");
 	public final Bool alwaysShift = new Bool("alwaysShift", "Always shift", true,

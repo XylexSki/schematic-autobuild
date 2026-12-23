@@ -82,6 +82,10 @@ public final class BuildTest implements FabricClientGameTest {
 	private volatile int viewTicks;
 	private float viewYaw;
 	private float viewPitch;
+	/** The view before easy place, and how far the camera ever was from it. */
+	private volatile float easyYaw;
+	private volatile float easyPitch;
+	private volatile double moved;
 
 	@Override
 	public void runTest(ClientGameTestContext context) {
@@ -97,6 +101,8 @@ public final class BuildTest implements FabricClientGameTest {
 		FakeMarket.register();
 		ClientTickEvents.END_CLIENT_TICK.register(this::watchCamera);
 		ClientTickEvents.END_CLIENT_TICK.register(this::watchView);
+		ClientTickEvents.END_CLIENT_TICK.register(mc -> moved = mc.player == null ? 0
+			: Math.max(moved, Math.hypot(Mth.wrapDegrees(mc.player.getYRot() - easyYaw), mc.player.getXRot() - easyPitch)));
 		// Slow drawing would starve the server, which then never finishes loading the world.
 		context.getInput().resizeWindow(320, 240);
 		context.runOnClient(mc -> mc.options.menuBackgroundBlurriness().set(0));
@@ -128,6 +134,7 @@ public final class BuildTest implements FabricClientGameTest {
 		tests.put("pillars", this::pillars);
 		tests.put("layer", this::startsWhereThePlayerStands);
 		tests.put("easy", this::easyPlace);
+		tests.put("anywhere", this::easyPlaceFromAnywhere);
 		tests.put("parkour", this::parkour);
 		tests.put("water", this::swims);
 		tests.put("bridge", this::bridges);
@@ -910,10 +917,7 @@ public final class BuildTest implements FabricClientGameTest {
 
 	/** One press of the use key for each block. The view at the start would give another direction, or another item. */
 	private void easyPlace() {
-		context.runOnClient(mc -> {
-			mc.options.keyUse.setKey(InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_U));
-			KeyMapping.resetMapping();
-		});
+		useKey(true);
 		easy("piston[facing=up]", at(2, 0, 1), "piston[facing=up]");
 		easy("observer[facing=down]", at(2, 0, 1), "observer[facing=down]");
 		easy("piston[facing=east]", at(2, 0, 2), "piston[facing=east]");
@@ -925,10 +929,41 @@ public final class BuildTest implements FabricClientGameTest {
 		easy("stone", at(3, 0, 1), "stone");
 		// The game itself decides about hoppers.
 		easy("hopper[facing=north]", at(3, 0, 1), "hopper[facing=down]");
-		// Would only work from the other side, so nothing may be placed.
-		easy("piston[facing=west]", at(4, 0, 1), "air");
+		useKey(false);
+	}
+
+	/** All from one spot, looking down at the ground. No real view from there gives most of these. */
+	private void easyPlaceFromAnywhere() {
+		useKey(true);
+		BlockPos stand = at(3, 0, 1);
+		command("gamemode creative @a");
+		easy("piston[facing=down]", stand, "piston[facing=down]");
+		check(moved == 0, "the camera moved by " + moved + " degrees for the upside-down piston");
+		command("gamemode survival @a");
+		for (Direction side : Direction.values()) {
+			for (String block : List.of("piston", "observer", "dispenser", "end_rod")) {
+				String wanted = block + "[facing=" + side.getName() + "]";
+				easy(wanted, stand, wanted);
+			}
+		}
+		for (Direction side : Direction.Plane.HORIZONTAL) {
+			for (String block : List.of("oak_stairs[half=top,facing=", "oak_trapdoor[half=top,facing=", "repeater[facing=")) {
+				String wanted = block + side.getName() + "]";
+				easy(wanted, stand, wanted);
+			}
+		}
+		for (String wanted : List.of("oak_log[axis=x]", "oak_log[axis=z]", "oak_slab[type=top]", "crafter[orientation=down_west]", "oak_sign[rotation=6]")) {
+			easy(wanted, stand, wanted);
+		}
+		// Nothing holds a ladder here, so nothing may be placed.
+		easy("ladder[facing=west]", stand, "air");
+		useKey(false);
+	}
+
+	/** Puts the use key on U, or back on its normal button. */
+	private void useKey(boolean onU) {
 		context.runOnClient(mc -> {
-			mc.options.keyUse.setKey(mc.options.keyUse.getDefaultKey());
+			mc.options.keyUse.setKey(onU ? InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_U) : mc.options.keyUse.getDefaultKey());
 			KeyMapping.resetMapping();
 		});
 	}
@@ -946,6 +981,9 @@ public final class BuildTest implements FabricClientGameTest {
 		teleport(at(nextX, GROUND, 0).offset(stand));
 		context.runOnClient(mc -> AutoBuild.config().easyPlace.set(true));
 		waitFor(() -> context.computeOnClient(mc -> SchematicWorldHandler.getSchematicWorld().getBlockState(target) == state(wanted)), "preview of " + wanted);
+		// The player turns around and presses at once, before the server knows the new view.
+		context.runOnClient(mc -> mc.player.setYRot(Clicks.yaw(mc.player.getEyePosition().subtract(Vec3.atBottomCenterOf(target)))));
+		context.waitTicks(5);
 		context.runOnClient(mc -> {
 			Vec3 look = Vec3.atBottomCenterOf(target).subtract(mc.player.getEyePosition());
 			mc.player.setYRot(Clicks.yaw(look));
@@ -954,19 +992,20 @@ public final class BuildTest implements FabricClientGameTest {
 			mc.player.getInventory().setSelectedSlot(0);
 		});
 		float yaw = context.computeOnClient(mc -> mc.player.getYRot());
-		context.waitTicks(2);
+		moved = 0;
+		easyYaw = yaw;
+		easyPitch = context.computeOnClient(mc -> mc.player.getXRot());
 		context.getInput().pressKey(GLFW.GLFW_KEY_U);
 		if (!expected.equals("air")) {
 			waitFor(() -> !onServer(target).isAir(), "easy place of " + wanted);
 		}
 		context.waitTicks(40);
-		check(onServer(target) == state(expected) || expected.equals("stone") && onServer(target).is(Blocks.STONE),
-			"easy place of " + wanted + " gave " + onServer(target));
+		check(onServer(target) == state(expected), "easy place of " + wanted + " gave " + onServer(target));
 		check(context.computeOnClient(mc -> Math.abs(Mth.wrapDegrees(mc.player.getYRot() - yaw))) < 2, "the view did not turn back after " + wanted);
 		int others = server.computeOnServer(s -> (int) BlockPos.betweenClosedStream(target.offset(-1, 0, -1), target.offset(3, 2, 3))
 			.filter(pos -> !pos.equals(target) && !s.overworld().getBlockState(pos).isAir()).count());
 		check(others == 0, "easy place of " + wanted + " put " + others + " other blocks");
-		System.out.println("CHECKED easy place of " + wanted + ": " + onServer(target));
+		System.out.println("CHECKED easy place of " + wanted + ": " + onServer(target) + ", camera moved " + moved);
 	}
 
 	/** Gaps of two, three and one block, the last one upwards, over a hole that nobody gets out of. */
@@ -1189,6 +1228,11 @@ public final class BuildTest implements FabricClientGameTest {
 			waitFor(() -> state() == State.RUNNING, "starts after the answer");
 			finish("server");
 			compare(placement);
+			useKey(true);
+			for (Direction side : Direction.values()) {
+				easy("piston[facing=" + side.getName() + "]", at(3, 0, 1), "piston[facing=" + side.getName() + "]");
+			}
+			useKey(false);
 			suppliesOnServer("plain names");
 			coloredItemNames(true);
 			suppliesOnServer("colored names");

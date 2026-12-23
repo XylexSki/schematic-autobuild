@@ -1,0 +1,9 @@
+{
+  "required": true,
+  "package": "dev.autobuild.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["LocalPlayerMixin"],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

@@ -2,7 +2,7 @@
 
 A client-side Fabric mod for Minecraft **1.21.11**. It builds the Litematica schematic you are standing in: it walks, aims, picks the item and clicks, like a player would.
 
-> **Only use it in single player, or on servers whose rules clearly allow automatic building.** On a server the mod asks you to confirm this before the first build. It does not hide itself, it sends no fake packets and it has no anti-cheat bypasses. The smooth movement is there to look natural, not to get past a server's checks. Buying and homes are automation too: check the rules for them as well.
+> **Only use it in single player, or on servers whose rules clearly allow automatic building.** On a server the mod asks you to confirm this before the first build. It does not hide itself and it has no anti-cheat bypasses. Auto and Printer only send what a normal player would. [Easy place](#easy-place) can tell the server another view than the one on your screen. The smooth movement is there to look natural, not to get past a server's checks. Buying and homes are automation too: check the rules for them as well.
 
 ## Install
 
@@ -14,7 +14,7 @@ You need Java 21 and these mods for 1.21.11 in your `mods` folder:
 | Fabric API | 0.141.7+1.21.11 | Keys, HUD, tick events |
 | Litematica | 0.26.17 | Loads schematics and shows them in the world |
 | MaLiLib | 0.27.21 | Litematica needs it |
-| `autobuild-1.3.0.jar` | | This mod |
+| `autobuild-1.4.0.jar` | | This mod |
 
 The server needs nothing.
 
@@ -48,9 +48,13 @@ It swims across water. If it falls or gets pushed, it looks for a new way from t
 
 ### Easy place
 
-Off until you turn it on. While no build is running, look at a missing block of the schematic and press use. The mod takes the right item from your inventory, turns the camera, clicks, and turns back. That covers pistons, observers, dispensers, stairs, logs and all other blocks with a direction, except hoppers: those are left to you.
+Off until you turn it on. While no build is running, look at a missing block of the schematic and press use. The mod takes the right item from your inventory and places it the way the schematic has it, wherever you stand and look. You can look down and place an upside-down piston. That covers pistons, observers, dispensers, stairs, logs and all other blocks with a direction, except hoppers: those are left to you.
 
-It really turns you, and does not send a false direction to the server. So from some places the right direction is not possible, for example a piston that should point away from you. Then it places nothing and tells you to try another side. If your hand holds something that is not a block, use works as always.
+If a small turn of the camera gives the right direction, it turns you, clicks, and turns back. If not, your camera stays. The mod then tells the server for about a quarter of a second that you look the way the block needs, clicks, and your real view follows. It clicks a block next to the free space that you can see. If none of them fits, it clicks the free space itself, like Litematica's Easy Place.
+
+On a server this can be noticed: for a moment the view and the click do not match. Nothing hides that, and an anti-cheat may undo the block or flag you. Only use it where the rules allow it. In single player it does not matter.
+
+It places nothing, and says why, when the block has nothing to hold on to, something is in the way, or it is out of reach. Blocks that touch no other block are left out too. While you ride something, only the small camera turn works. If your hand holds something that is not a block, use works as always.
 
 ### Food, supplies and homes
 
@@ -116,7 +120,7 @@ Both change the game's own settings only while a build runs, and put them back a
 
 The mod does not guess from your yaw. For every block it tries the spots you can really see and click, turns the player to that spot in a simulation, and asks Minecraft's own placement code what would come out. It only clicks when the answer matches the schematic. Right before the click it checks again with the real crosshair. Afterwards it checks what the server kept.
 
-So some blocks need a certain place to stand:
+So in Auto and Printer mode some blocks need a certain place to stand:
 
 - **Piston, dispenser, barrel facing up:** you look down at it. Facing down: you must stand below and look up.
 - **Observer:** the other way round. Its face points where you look.
@@ -168,7 +172,7 @@ Litematica and MaLiLib come from `https://masa.dy.fi/maven/sakura-ryoko`.
 | `Clicks` | Finds the spot, rotation and crouch for a block |
 | `Targets` | Picks the next block and where to stand |
 | `PathSearch`, `WorldGround`, `Walker` | Finding a way, then walking, sprinting, swimming and jumping |
-| `EasyPlace` | Blocks that you place yourself |
+| `EasyPlace`, `mixin/` | Blocks that you place yourself, and the view that the server is told for them |
 | `Aim`, `Keys`, `Stock` | Camera, keys, inventory |
 | `Supplier`, `Market`, `Junk` | Orders, auction house and `/sell`, prices, what may be sold |
 | `Menus`, `Typing` | Closing menus, typing commands |

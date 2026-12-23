@@ -8,6 +8,7 @@
   "license": "MIT",
   "environment": "client",
   "accessWidener": "autobuild.accesswidener",
+  "mixins": ["autobuild.mixins.json"],
   "entrypoints": {
     "client": ["dev.autobuild.AutoBuild"]
   },

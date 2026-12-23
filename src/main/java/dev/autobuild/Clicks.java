@@ -2,7 +2,9 @@ package dev.autobuild;
 
 import dev.autobuild.Fit.Status;
 import dev.autobuild.Plan.Cell;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -41,6 +43,7 @@ import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.BooleanOp;
 import net.minecraft.world.phys.shapes.CollisionContext;
@@ -58,6 +61,10 @@ public final class Clicks {
 		Vec3 look(LocalPlayer player) {
 			return point.subtract(player.position().add(0, player.getEyeHeight(sneak ? Pose.CROUCHING : Pose.STANDING), 0));
 		}
+	}
+
+	/** Click at hit while the server believes that the player has this view (x is the pitch, y the yaw). */
+	record Turned(BlockHitResult hit, boolean sneak, Vec2 view) {
 	}
 
 	private static final double JUMP_HEIGHT = 1.2;
@@ -131,12 +138,90 @@ public final class Clicks {
 
 	private static boolean canClick(LocalPlayer player, Cell cell, Vec3 feet, Vec3 eye, ItemStack stack, boolean sneak, BlockPos target, Direction side, Vec3 point) {
 		Vec3 look = point.subtract(eye);
-		if (look.dot(side.getUnitVec3()) >= 0 || look.length() > player.blockInteractionRange() - 0.05) {
+		if (look.dot(side.getUnitVec3()) >= 0) {
 			return false;
 		}
-		BlockHitResult hit = player.level().clip(new ClipContext(eye, point.add(look.normalize().scale(0.05)), ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
-		return hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(target) && hit.getDirection() == side
+		BlockHitResult hit = hit(player, eye, point);
+		return hit != null && hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(target) && hit.getDirection() == side
 			&& gives(player, cell, feet, hit, stack, sneak, yaw(look), pitch(look));
+	}
+
+	/** What the player sees when looking from eye at point, or null when that is out of reach. */
+	private static BlockHitResult hit(LocalPlayer player, Vec3 eye, Vec3 point) {
+		Vec3 look = point.subtract(eye);
+		return look.length() > player.blockInteractionRange() - 0.05 ? null
+			: player.level().clip(new ClipContext(eye, point.add(look.normalize().scale(0.05)), ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+	}
+
+	/**
+	 * A click from here with any view, tried first with this one, or null. For blocks that no real view from here turns the right way.
+	 * It clicks a face that the player sees. If none fits, it clicks the free space itself, as Litematica's Easy Place does.
+	 */
+	static Turned findTurned(LocalPlayer player, Cell cell, ItemStack stack, boolean preferSneak, Vec2 first) {
+		// shortcut: the game sends no view of ours while riding or with a free camera, so those only get real views.
+		if (player.isPassenger() || Minecraft.getInstance().getCameraEntity() != player || isUnsupported(player.level(), cell)) {
+			return null;
+		}
+		for (boolean sneak : player.getAbilities().flying ? new boolean[] {false} : new boolean[] {preferSneak, !preferSneak}) {
+			Vec3 eye = player.position().add(0, player.getEyeHeight(sneak ? Pose.CROUCHING : Pose.STANDING), 0);
+			for (List<BlockHitResult> hits : List.of(faces(player, cell.pos, eye), space(player, cell.pos, eye))) {
+				for (Vec2 view : views(first)) {
+					for (BlockHitResult hit : hits) {
+						if (gives(player, cell, player.position(), hit, stack, sneak, view.y, view.x)) {
+							return new Turned(hit, sneak, view);
+						}
+					}
+				}
+			}
+		}
+		return null;
+	}
+
+	/** Spots on the blocks around pos that the player can click to place something there. */
+	private static List<BlockHitResult> faces(LocalPlayer player, BlockPos pos, Vec3 eye) {
+		List<BlockHitResult> hits = new ArrayList<>();
+		for (Direction side : Direction.values()) {
+			BlockPos target = pos.relative(side.getOpposite());
+			for (AABB box : player.level().getBlockState(target).getShape(player.level(), target, CollisionContext.of(player)).toAabbs()) {
+				for (double u : SPOTS) {
+					for (double v : SPOTS) {
+						BlockHitResult hit = hit(player, eye, spot(box, side, u, v).add(target.getX(), target.getY(), target.getZ()));
+						if (hit != null && hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(target) && hit.getDirection() == side) {
+							hits.add(hit);
+						}
+					}
+				}
+			}
+		}
+		return hits;
+	}
+
+	/** Spots in the free space at pos that the player sees, as clicks on each of its sides. */
+	private static List<BlockHitResult> space(LocalPlayer player, BlockPos pos, Vec3 eye) {
+		List<BlockHitResult> hits = new ArrayList<>();
+		for (int corner = 0; corner < 8; corner++) {
+			Vec3 point = Vec3.atLowerCornerOf(pos).add((corner & 1) == 0 ? 0.2 : 0.8, (corner & 2) == 0 ? 0.2 : 0.8, (corner & 4) == 0 ? 0.2 : 0.8);
+			BlockHitResult seen = hit(player, eye, point);
+			if (seen != null && (seen.getType() == HitResult.Type.MISS || seen.getBlockPos().equals(pos))) {
+				for (Direction side : Direction.values()) {
+					hits.add(new BlockHitResult(point, side, pos, false));
+				}
+			}
+		}
+		return hits;
+	}
+
+	/** This view, then all that a block can tell apart: 16 ways around, as signs have, each level, up and down. The nearest side comes first. */
+	private static List<Vec2> views(Vec2 first) {
+		List<Vec2> views = new ArrayList<>(List.of(first));
+		for (int part = 0; part < 4; part++) {
+			for (int pitch : new int[] {0, -75, 75}) {
+				for (int side = 0; side < 4; side++) {
+					views.add(new Vec2(pitch, Math.round(first.y / 90) * 90 + side * 90 + part * 22.5F));
+				}
+			}
+		}
+		return views;
 	}
 
 	/** The click for the block space the player stands in, or null. */
@@ -260,17 +345,49 @@ public final class Clicks {
 
 	/** Clicks with the item in hand when the crosshair is right for this block. False when something moved in between. */
 	static boolean click(LocalPlayer player, Cell cell, boolean sneak) {
+		BlockHitResult hit = crosshair(player, cell, sneak);
+		if (hit != null) {
+			use(player, hit);
+		}
+		return hit != null;
+	}
+
+	/** What the crosshair is on, or null when a click there would not give the wanted block. */
+	static BlockHitResult crosshair(LocalPlayer player, Cell cell, boolean sneak) {
 		Minecraft mc = Minecraft.getInstance();
 		mc.gameRenderer.pick(1);
-		if (!(mc.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK
-			|| !gives(player, cell, player.position(), hit, player.getMainHandItem(), sneak, player.getYRot(), player.getXRot())) {
+		return mc.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK
+			&& gives(player, cell, player.position(), hit, player.getMainHandItem(), sneak, player.getYRot(), player.getXRot()) ? hit : null;
+	}
+
+	/** Clicks as planned when it still is right. The server has to know the view already. */
+	static boolean click(LocalPlayer player, Cell cell, Turned turned) {
+		Vec2 view = turned.view();
+		if (!gives(player, cell, player.position(), turned.hit(), player.getMainHandItem(), turned.sneak(), view.y, view.x)) {
 			return false;
 		}
-		if (mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit) instanceof InteractionResult.Success success
+		withView(player, view, () -> use(player, turned.hit()));
+		return true;
+	}
+
+	static void use(LocalPlayer player, BlockHitResult hit) {
+		if (Minecraft.getInstance().gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit) instanceof InteractionResult.Success success
 			&& success.swingSource() == InteractionResult.SwingSource.CLIENT) {
 			player.swing(InteractionHand.MAIN_HAND);
 		}
-		return true;
+	}
+
+	/** Runs something as if the player had this view. */
+	public static void withView(LocalPlayer player, Vec2 view, Runnable action) {
+		Vec2 real = player.getRotationVector();
+		try {
+			player.setYRot(view.y);
+			player.setXRot(view.x);
+			action.run();
+		} finally {
+			player.setYRot(real.y);
+			player.setXRot(real.x);
+		}
 	}
 
 	/** No click can put a block here. */

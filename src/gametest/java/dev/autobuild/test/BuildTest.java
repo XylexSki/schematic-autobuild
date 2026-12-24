@@ -142,6 +142,8 @@ public final class BuildTest implements FabricClientGameTest {
 	private int takenFor;
 	private boolean otherModClicks;
 	private volatile int clicksTaken;
+	/** The tick of each click of AutoBuild and the block it was for. */
+	private final List<Map.Entry<Integer, BlockState>> clicks = new CopyOnWriteArrayList<>();
 	private volatile String crouched;
 
 	@Override
@@ -208,6 +210,7 @@ public final class BuildTest implements FabricClientGameTest {
 		tests.put("clicks", this::easyPlaceClicks);
 		tests.put("facing", this::buildsWithEasyPlace);
 		tests.put("other", this::anotherModTurnsBlocks);
+		tests.put("delay", this::delaysDirectionalBlocks);
 		tests.put("dense", this::dense);
 		tests.put("distant", this::walksToDistantBlocks);
 		tests.put("order", this::blockOrder);
@@ -397,11 +400,46 @@ public final class BuildTest implements FabricClientGameTest {
 		otherModTicks = -1;
 	}
 
+	/** Only blocks that turn with the view have the delay of their own, whoever turns them. */
+	private void delaysDirectionalBlocks() {
+		Map<BlockPos, String> blocks = new LinkedHashMap<>();
+		String[] row = {"piston[facing=down]", "stone", "rail[shape=north_south]", "oak_slab[type=bottom]"};
+		for (int i = 0; i < 12; i++) {
+			blocks.put(at(i % 4, 0, i / 4 * 2), row[i % 4]);
+		}
+		for (String who : new String[] {"off", "easy place", "another mod"}) {
+			fresh();
+			SchematicPlacement placement = place("delay " + who, blocks, at(nextX, GROUND, 0));
+			give(blocks);
+			context.runOnClient(mc -> {
+				AutoBuild.config().easyPlace.set(!who.equals("another mod"));
+				AutoBuild.config().withoutEasyPlace.set(true);
+				AutoBuild.config().directionalDelay.set(!who.equals("off"));
+				AutoBuild.config().directionalTicks.set(30, 30);
+			});
+			otherModTicks = who.equals("another mod") ? 3 : -1;
+			clicks.clear();
+			start(placement, at(nextX + 1, GROUND, 1));
+			finish("delay " + who);
+			compare(placement);
+			int[] shortest = {999, 999};
+			for (int i = 1; i < clicks.size(); i++) {
+				int kind = clicks.get(i - 1).getValue().is(Blocks.PISTON) || clicks.get(i - 1).getValue().is(Blocks.RAIL) ? 0 : 1;
+				shortest[kind] = Math.min(shortest[kind], clicks.get(i).getKey() - clicks.get(i - 1).getKey());
+			}
+			System.out.println("CHECKED delay " + who + ": at least " + shortest[0] + " ticks after a piston or rail, " + shortest[1] + " after others");
+			check(shortest[0] >= 30 != who.equals("off") && shortest[1] < 30, who + ": waited " + shortest[0] + " and " + shortest[1] + " ticks");
+		}
+	}
+
 	private InteractionResult watchClick(Player player, BlockHitResult hit) {
 		BlockPos pos = new BlockPlaceContext(player, InteractionHand.MAIN_HAND, player.getMainHandItem(), hit).getClickedPos();
 		Plan.Cell cell = AutoBuild.builder().plan() == null ? null : AutoBuild.builder().plan().cells.stream().filter(planned -> planned.pos.equals(pos)).findFirst().orElse(null);
 		if (AutoBuild.builder().state() != State.RUNNING || cell == null || !player.getMainHandItem().is(cell.item)) {
 			return InteractionResult.PASS;
+		}
+		if (!otherModClicks) {
+			clicks.add(Map.entry(player.tickCount, cell.wanted));
 		}
 		BlockState clicked = player.level().getBlockState(hit.getBlockPos());
 		if (Fit.hasDirection(cell.wanted) && !(cell.wanted.getBlock() instanceof ChestBlock) && player.isShiftKeyDown() && (AutoBuild.config().easyPlace.get() || AutoBuild.config().withoutEasyPlace.get()) && AutoBuild.config().mode.get() == Config.Mode.AUTO
@@ -1990,29 +2028,43 @@ public final class BuildTest implements FabricClientGameTest {
 		}
 	}
 
-	/** 1.11.1 needed more than twice as many walks, because it stopped as soon as the closest block was in reach. */
+	/** Earlier versions stopped as soon as the closest block was in reach, and started with the few blocks in reach from the start. */
 	private void walksLittle() {
 		Map<BlockPos, String> floor = new LinkedHashMap<>();
+		Map<BlockPos, String> groups = new LinkedHashMap<>();
 		for (int x = 0; x < 14; x++) {
 			for (int z = 0; z < 14; z++) {
 				floor.put(at(x, 0, z), "stone");
+				if (x % 9 < 4 && z % 9 < 4) {
+					groups.put(at(x, 0, z), "stone");
+				}
 			}
 		}
-		SchematicPlacement placement = place("walks", floor, at(nextX, GROUND, 0));
-		give(floor);
-		start(placement, at(nextX + 1, GROUND, 1));
+		walksLittle("floor", floor, at(0, 0, 0), 8);
+		walksLittle("groups", groups, at(6, 0, 6), 6);
+	}
+
+	private void walksLittle(String name, Map<BlockPos, String> blocks, BlockPos from, int most) {
+		fresh();
+		SchematicPlacement placement = place(name, blocks, at(nextX, GROUND, 0));
+		give(blocks);
+		clicks.clear();
+		start(placement, from.offset(nextX, GROUND, 0));
 		int walks = 0;
 		boolean walked = false;
+		Vec3 first = null;
 		for (int i = 0; i < 4000 && state() == State.RUNNING; i++) {
 			boolean walking = status().startsWith("Walking");
 			walks += walking && !walked ? 1 : 0;
 			walked = walking;
+			first = first == null && !clicks.isEmpty() ? context.computeOnClient(mc -> mc.player.position()) : first;
 			context.waitTick();
 		}
-		finish("walks");
+		finish(name);
 		compare(placement);
-		System.out.println("WALKS " + walks);
-		check(walks <= 16, walks + " walks for a floor of 14 by 14");
+		System.out.println("CHECKED walks " + name + ": " + walks + ", first block placed from " + first.subtract(nextX, GROUND, 0));
+		check(walks <= most, walks + " walks for " + name);
+		check(first.distanceTo(Vec3.atBottomCenterOf(from.offset(nextX, GROUND, 0))) > 2, "did not go to the middle first, but built from " + first.subtract(nextX, GROUND, 0));
 	}
 
 	/** There is no room for the body in the middle of that block, at that height. */

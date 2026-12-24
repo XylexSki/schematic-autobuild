@@ -14,7 +14,7 @@ You need Java 21 and these mods for 1.21.11 in your `mods` folder:
 | Fabric API | 0.141.7+1.21.11 | Keys, HUD, tick events |
 | Litematica | 0.26.17 | Loads schematics and shows them in the world |
 | MaLiLib | 0.27.21 | Litematica needs it |
-| `autobuild-1.12.0.jar` | | This mod |
+| `autobuild-1.13.0.jar` | | This mod |
 
 The server needs nothing.
 
@@ -55,11 +55,11 @@ The mods do not talk to each other. So the next block of the others is a guess: 
 
 ### Walking
 
-Auto finishes one layer at a time. It builds everything in reach, then walks to a block close by. It prefers blocks with little left to build around them, so it does not have to come back for leftovers, and it stands where many open blocks are in reach.
+Auto finishes one layer at a time. It walks into the middle of a group of open blocks, builds everything in reach, and then goes on to the next group close by. For that it compares how many blocks it can reach from a spot with how far away the spot is. It prefers blocks with little left to build around them, so it does not have to come back for leftovers.
 
 | Option | What happens |
 |---|---|
-| Block order (Closest first) | Closest first goes on with the blocks around you. Farthest first starts each layer at the far end, up to about 50 blocks away, and builds back, which is usually a longer way. Both build what is in reach first |
+| Block order (Closest first) | Closest first goes on with the blocks around you. Farthest first starts each layer at the far end, up to about 50 blocks away, and builds back, which is usually a longer way. Both build everything in reach before they walk on |
 | Just Sprint (on) | Sprints on longer ways, and brakes before edges, jumps and the spot to build from |
 | Jump (on) | Jumps up one block, and straight over holes: 1 block at walking speed, up to 3 when sprinting. It only jumps when missing it would cost a few hearts at most. Off: only walking, swimming and bridges |
 | Support (off) | Pick a block to turn it on. Floating parts get one shared row of it, sand gets a block below it, and when there is no other way it climbs on these blocks or builds a bridge. To save blocks it may then also drop up to 6 blocks, which costs up to 1.5 hearts, but not below 7 hearts of health. You remove the supports yourself |
@@ -190,7 +190,7 @@ Turns speed up, slow down and bend a little. For a block that has a direction, s
 - It does not build while it swims.
 - It never breaks blocks, not even wrong ones.
 - Place these by hand: water, lava, fire, lily pads, plants in pots, filled cauldrons, farmland. Text on signs and items in chests are not copied.
-- What neighbours decide is not checked: fence connections, stair corners, rail curves, redstone power.
+- What neighbours decide is not checked: fence connections, stair corners, which way a rail runs, redstone power.
 - It does not open chests or shulker boxes. It only looks at the first page of `/ah` and `/order`.
 - The menus and commands were tested on a test server that copies the DonutSMP menus from screenshots, not on the real server.
 - It builds every layer from the one you stand on up and ignores Litematica's render layers.
@@ -202,9 +202,10 @@ Turns speed up, slow down and bend a little. For a block that has a direction, s
 
 - **Type a value:** click the number, type, press Enter. Red means it is not a number inside the limits, and then nothing changes. Hover the option to see the limits. The slider moves in bigger steps.
 - **Hidden options:** an option that belongs to a switch only shows while that switch is on.
-- **Directional blocks** are all that have a direction: pistons, observers and stairs, but also logs and slabs. The next three options are about them, with Easy place, with another mod and without both.
+- **Directional blocks** are all that have a direction: pistons, observers, stairs and rails, but also logs and slabs. The next options are about them, with Easy place, with another mod and without both.
 - **Placement stability:** in Auto, you stand still and do not crouch while a directional block is placed. The click waits until you stood still for a whole tick. It only crouches there when the block cannot be placed otherwise: on a chest or another block that would open, for a chest that must not join the one next to it, or when no spot works while standing.
 - **Confirm block placed (ms):** after a directional block, it waits until the server has put it there, for this long plus your ping at most, and goes on at once when it stands. If it is not there by then, it tries again. After three misses in a row, Stop on ghost blocks pauses the build. Raise the value if another mod needs longer.
+- **Directional delay:** off until you turn it on. Then the slider below it sets the wait after a block that turns with your view, instead of Place delay: pistons, observers, dispensers, stairs, repeaters, rails and so on, with Easy place, with another mod and without both. Slabs, logs and hoppers keep Place delay. The next click never comes before the server has put the block there, so a very short delay can take longer than you set.
 - **Flick:** the camera is at a directional block at once. Off: it turns there at the aim speed.
 - **Hold aim:** after a block with a direction, the camera stays for this long before it turns to a normal block or walks on. The game works in steps of 50 ms, so 135 ms becomes 150 ms. Off is the same as 0.
 

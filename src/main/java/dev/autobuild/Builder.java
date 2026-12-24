@@ -43,6 +43,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionContents;
+import net.minecraft.world.level.block.BaseRailBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -783,6 +784,11 @@ public final class Builder {
 			walk(player, layer, true, deadline);
 			return;
 		}
+		if (auto && targets.needsStart(player, layer)) {
+			// First into the middle of the blocks around, instead of placing the few that are in reach from here.
+			walk(player, layer, false, deadline);
+			return;
+		}
 		job = targets.near(player, auto ? layer : null, tick, deadline);
 		if (job != null) {
 			jobEnds = Math.max(tick, viewUntil) + JOB_TICKS;
@@ -1046,7 +1052,7 @@ public final class Builder {
 	}
 
 	static boolean isFacing(Cell cell) {
-		return cell.status != Status.CLICK && Fit.hasDirection(cell.wanted);
+		return cell.status != Status.CLICK && (Fit.hasDirection(cell.wanted) || cell.wanted.getBlock() instanceof BaseRailBlock);
 	}
 
 	/** Builds below the player's own feet, to get higher together with the wall. */
@@ -1094,7 +1100,8 @@ public final class Builder {
 		PlayerInfo info = player.connection.getPlayerInfo(player.getUUID());
 		int due = tick + (isFacing(cell) ? ticks(config.confirmTime.lo()) : SETTLE_TICKS) + Math.min(40, info == null ? 0 : ticks(info.getLatency()));
 		placed.add(new Placed(cell, before, due, isFacing(cell)));
-		clickAt = tick + (int) Math.round(config.placeDelay.sample(random));
+		boolean turns = isFacing(cell) && (Fit.turnsWithView(cell.wanted) || cell.wanted.getBlock() instanceof BaseRailBlock);
+		clickAt = tick + (int) Math.round((turns && config.directionalDelay.get() ? config.directionalTicks : config.placeDelay).sample(random));
 		if (config.holdAim.get() && facing) {
 			viewUntil = tick + ticks(config.holdAimTime.lo());
 		}

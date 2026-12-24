@@ -102,7 +102,7 @@ public final class Config {
 			+ " Each player gets a color, which marks their blocks and their next block. The status lines show whose color it is.");
 	public final Choice<Order> blockOrder = new Choice<>("blockOrder", "Block order", Order.CLOSEST,
 		"Where Auto walks next. Closest first goes on with the blocks around you. Farthest first starts each layer at the far end and builds back, which is usually"
-			+ " a longer way. Both first build what is in reach.");
+			+ " a longer way. Both build everything in reach before they walk on.");
 	public final Bool alwaysShift = new Bool("alwaysShift", "Always shift", true,
 		"Crouch for every placement, except for directional blocks with Placement stability. When off, it only crouches to click on chests, doors and other blocks"
 			+ " that would open.");
@@ -120,6 +120,11 @@ public final class Config {
 			+ " Raise it when another mod needs longer to turn blocks.");
 	public final Num placeDelay = Num.range("placeDelayTicks", "Place delay (ticks)", 4, 8, 1, 40, 1,
 		"Wait between placements. A new value is picked from this range each time. 20 ticks are 1 second.");
+	public final Bool directionalDelay = new Bool("directionalDelay", "Directional delay", false,
+		"Use a delay of its own after blocks that turn with your view, such as pistons, observers, stairs and rails, with or without Easy place."
+			+ " Slabs, logs and hoppers keep Place delay.");
+	public final Num directionalTicks = Num.range("directionalDelayTicks", "Directional delay (ticks)", 8, 12, 1, 40, 1,
+		"Wait after such a block, instead of Place delay. It also waits until the server has put the block there, which can take longer than a short delay.");
 	public final Bool breaks = new Bool("takeBreaks", "Take breaks", true,
 		"On servers, rest after a set number of placed blocks. You stay where you are and stay connected.");
 	public final Num blockCount = Num.one("breakAfterBlocks", "Block count", 6400, 100, 10000, 100,
@@ -212,8 +217,8 @@ public final class Config {
 	public final Num commandDelay = Num.range("commandDelaySeconds", "Command delay (s)", 1, 2, 0.5, 5, 0.1,
 		"Time to type a whole command.");
 
-	public final List<Setting> all = List.of(mode, easyPlace, withoutEasyPlace, teamwork, blockOrder, alwaysShift, holdAim, holdAimTime, stability, confirmTime, placeDelay, breaks,
-		blockCount, breakMinutes, ghostStop, ghostCount, aimSpeed, flick, varyAim, smoothCamera, showNext, background, afk, afkFps, planTime, inputStop, openWait,
+	public final List<Setting> all = List.of(mode, easyPlace, withoutEasyPlace, teamwork, blockOrder, alwaysShift, holdAim, holdAimTime, stability, confirmTime, placeDelay, directionalDelay,
+		directionalTicks, breaks, blockCount, breakMinutes, ghostStop, ghostCount, aimSpeed, flick, varyAim, smoothCamera, showNext, background, afk, afkFps, planTime, inputStop, openWait,
 		inventorySpeed, clickSwaps, hotbarDelay, speedPotion, sprint, jump, eagleLead, offhandTotem, autoEat, supplies, smartInventory, sell, useOrders,
 		orderWait, priceLimit, buyLimit, blockFamily, useHome, homeSlot, useBackup, backupSlot, layerFailsafe, layerFall, support, webhook, debug,
 		commandDelay);
@@ -239,6 +244,8 @@ public final class Config {
 			return !easyPlace.get();
 		} else if (setting == holdAimTime) {
 			return holdAim.get();
+		} else if (setting == directionalTicks) {
+			return directionalDelay.get();
 		} else if (setting == blockCount || setting == breakMinutes) {
 			return breaks.get();
 		} else if (setting == ghostCount) {

@@ -19,6 +19,8 @@ import java.util.stream.StreamSupport;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ChestBlock;
@@ -51,12 +53,12 @@ final class Targets {
 	private static final double[] RANGES = {8, PathSearch.NO_WAY_BACK, Double.MAX_VALUE};
 	/** shortcut: after this many searches without a way, the rest of the far blocks count as blocked until something new is built. */
 	private static final int FAR_TRIES = 5;
-	/**
-	 * How much farther to go for each open block around. A block with few of them comes first, so nothing is left behind to come back for.
-	 * A spot with many of them is better to stand on, because more is in reach from there.
-	 */
+	/** How much farther to go for each open block around. A block with few of them comes first, so nothing is left behind to come back for. */
 	private static final double CROWD = 0.2;
-	private static final int CROWD_REACH = 3;
+	/** How much stopping counts, in blocks of walking. More of it goes farther into the middle of a group. */
+	private static final double STOP = 8;
+	/** Turning the camera this far counts as much as a block of distance. */
+	private static final double TURN = 45;
 
 	private final Config config;
 	private final Plan plan;
@@ -73,7 +75,7 @@ final class Targets {
 	/** The one of them that the search goes towards, or null. */
 	private Cell goal;
 	private int farTries;
-	/** The last layer it walked for. With Farthest first, only the first walk of a layer goes to its far end. */
+	/** The last layer it looked for a spot for. With Farthest first, only the first walk of a layer goes to its far end. */
 	private Layer begun;
 	private boolean toFarEnd;
 	private final Long2IntOpenHashMap crowds = new Long2IntOpenHashMap();
@@ -105,8 +107,8 @@ final class Targets {
 			BlockPos eye = BlockPos.containing(player.getEyePosition());
 			near = StreamSupport.stream(BlockPos.withinManhattan(eye, REACH, REACH, REACH).spliterator(), false)
 				.map(plan::at).filter(cell -> cell != null && cell.isOpen() && (layer == null || cell.layer() == layer))
-				// Farthest first, so close blocks do not hide the ones behind them.
-				.sorted(order(player, cell -> -distance(player, cell))).toList().iterator();
+				// Farthest first, so close blocks do not hide the ones behind them, and round in a circle instead of back and forth.
+				.sorted(order(player, cell -> turn(player, cell) / TURN - distance(player, cell))).toList().iterator();
 		}
 		while (near.hasNext() && System.nanoTime() < deadline) {
 			Cell cell = near.next();
@@ -119,6 +121,11 @@ final class Targets {
 			}
 		}
 		return null;
+	}
+
+	/** Whether to look for a first spot to build this layer from. Not when all of it is in reach from here. */
+	boolean needsStart(LocalPlayer player, Layer layer) {
+		return begun != layer && layer.cells.stream().anyMatch(cell -> cell.isOpen() && !cell.pos.closerToCenterThan(player.getEyePosition(), player.blockInteractionRange()));
 	}
 
 	boolean isNearDone() {
@@ -168,7 +175,7 @@ final class Targets {
 					continue;
 				}
 				farCell = cell;
-				stands = Clicks.isFloating(player.level(), cell.pos) ? List.<Stand>of().iterator() : standsNear(cell, layer, onTop);
+				stands = Clicks.isFloating(player.level(), cell.pos) ? List.<Stand>of().iterator() : standsNear(player, cell, layer, onTop);
 				standsToSkip = cell.tries;
 			}
 			if (!stands.hasNext() && (onTop || toFarEnd || range < RANGES.length - 1)) {
@@ -201,7 +208,8 @@ final class Targets {
 				farCell.tries++;
 				stand = new Stand(stand.spot, stand.feet, search.path(stand.spot));
 				search = null;
-				begun = onTop ? begun : layer;
+				// The way up is a good first spot already, but not the far end.
+				begun = onTop && config.blockOrder.get() == Order.FARTHEST ? begun : layer;
 				return stand;
 			}
 		}
@@ -233,18 +241,24 @@ final class Targets {
 		farCell = null;
 		// shortcut: sorts the whole layer, use a spatial index if layers above 100,000 blocks stutter. For the same reason it counts the crowd only for close blocks.
 		far = layer.cells.stream().filter(cell -> cell.isOpen() && cell.pos.distToCenterSqr(player.position()) < reach * reach)
-			.sorted(order(player, cell -> toFarEnd ? -distance(player, cell) : distance(player, cell) + (range == 0 ? CROWD * crowd(cell.pos, layer) : 0))).toList().iterator();
+			.sorted(order(player, cell -> toFarEnd ? -distance(player, cell) : distance(player, cell) + (range == 0 ? CROWD * crowd(player, cell.pos, layer) : 0))).toList().iterator();
 	}
 
 	private static double distance(LocalPlayer player, Cell cell) {
 		return Math.sqrt(cell.pos.distToCenterSqr(player.position()));
 	}
 
-	/** How many blocks of the layer are open around this column. */
-	private int crowd(BlockPos pos, Layer layer) {
-		BlockPos middle = pos.atY(layer.y);
-		return crowds.computeIfAbsent(middle.asLong(), key -> (int) BlockPos.betweenClosedStream(middle.offset(-CROWD_REACH, 0, -CROWD_REACH), middle.offset(CROWD_REACH, 0, CROWD_REACH))
-			.map(plan::at).filter(cell -> cell != null && cell.isOpen()).count());
+	/** Degrees between the way the player looks and this block. */
+	private static double turn(LocalPlayer player, Cell cell) {
+		return Math.abs(Mth.wrapDegrees(Clicks.yaw(Vec3.atCenterOf(cell.pos).subtract(player.position())) - player.getYRot()));
+	}
+
+	/** How many blocks of the layer a player who stands here can reach and has the items for. */
+	private int crowd(LocalPlayer player, BlockPos feet, Layer layer) {
+		BlockPos middle = feet.atY(layer.y);
+		Vec3 eye = Vec3.atBottomCenterOf(feet).add(0, player.getEyeHeight(Pose.STANDING), 0);
+		return crowds.computeIfAbsent(feet.asLong(), key -> (int) BlockPos.betweenClosedStream(middle.offset(-REACH, 0, -REACH), middle.offset(REACH, 0, REACH))
+			.filter(pos -> pos.closerToCenterThan(eye, player.blockInteractionRange())).map(plan::at).filter(cell -> cell != null && cell.isOpen() && hasItem.test(cell)).count());
 	}
 
 	/** The block that the last spot from far is for. */
@@ -257,11 +271,14 @@ final class Targets {
 		return search == null;
 	}
 
-	/** High spots first: a wall can only be continued from its top. The middle of a block comes before its edges. */
-	private Iterator<Stand> standsNear(Cell cell, Layer layer, boolean onTop) {
+	/**
+	 * High spots first: a wall can only be continued from its top. Then the most blocks in reach for the time it takes to get there, which is in the
+	 * middle of a group. The middle of a block comes before its edges.
+	 */
+	private Iterator<Stand> standsNear(LocalPlayer player, Cell cell, Layer layer, boolean onTop) {
 		List<PathSearch.Spot> spots = StreamSupport.stream(BlockPos.betweenClosed(cell.pos.offset(-REACH, -REACH - 1, -REACH), cell.pos.offset(REACH, REACH, REACH)).spliterator(), false)
 			.map(search::at).filter(spot -> spot != null && spot.move() != Move.SWIM && (!onTop || isOnTop(spot.floor(), layer)))
-			.sorted(Comparator.comparing((PathSearch.Spot spot) -> !isOnTop(spot.floor(), layer)).thenComparingDouble(spot -> spot.cost() - CROWD * crowd(spot.pos(), layer))).toList();
+			.sorted(Comparator.comparing((PathSearch.Spot spot) -> !isOnTop(spot.floor(), layer)).thenComparingDouble(spot -> -(1 + crowd(player, spot.pos(), layer)) / (spot.cost() + STOP))).toList();
 		return Stream.concat(spots.stream().map(Targets::middle), spots.stream().flatMap(spot -> edges(cell, spot))).iterator();
 	}
 

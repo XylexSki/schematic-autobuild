@@ -16,6 +16,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import net.minecraft.world.item.Item;
@@ -79,7 +80,8 @@ public final class Config {
 			+ " running, your own clicks also take the right item and refuse blocks that do not belong there. For a turned block the player stands still for a moment,"
 			+ " and the server is told another view than your camera's. An anti-cheat may notice that.");
 	public final Bool teamwork = new Bool("teamwork", "Teamwork", false,
-		"Split each layer like a pizza between you and the players close to the build. You do your slice first, then help with the rest.");
+		"Split each layer like a pizza between you and the players close to the build. You do your slice first, then help with the rest."
+			+ " Each player gets a color, which marks their blocks and their next block. The status lines show whose color it is.");
 	public final Bool alwaysShift = new Bool("alwaysShift", "Always shift", true,
 		"Crouch for every placement. When off, it only crouches to click on chests, doors and other blocks that would open.");
 	public final Bool holdAim = new Bool("holdAim", "Hold aim", false,
@@ -109,7 +111,7 @@ public final class Config {
 	public final Bool smoothCamera = new Bool("interpolationCamera", "Interpolation camera", true,
 		"Turn the camera on every frame instead of 20 times a second.");
 	public final Bool showNext = new Bool("showNextBlock", "Show next block", true,
-		"While it builds, outline the next block through walls, with a line to it. The way there is red.");
+		"While it builds, outline the next block through walls, with a line to it. The way there is red. With Teamwork, every player's blocks have their color.");
 	public final Bool background = new Bool("background", "Background", true,
 		"Keep building while the game window is in the background, instead of opening the pause menu.");
 	public final Bool afk = new Bool("afkPerformance", "AFK performance", true,
@@ -187,6 +189,9 @@ public final class Config {
 		inventorySpeed, clickSwaps, hotbarDelay, speedPotion, sprint, jump, eagleLead, offhandTotem, autoEat, supplies, smartInventory, sell, useOrders,
 		orderWait, priceLimit, buyLimit, blockFamily, useHome, homeSlot, useBackup, backupSlot, layerFailsafe, layerFall, support, webhook, debug,
 		commandDelay);
+	/** The name of each group of options, by the first one in it, which has to show always. */
+	public final Map<Setting, String> headings = Map.of(mode, "Building", aimSpeed, "Camera", background, "Performance", openWait, "Inventory", speedPotion, "Player",
+		supplies, "Supplies and homes", support, "More");
 	/** Servers where the player confirmed that automatic building is allowed. */
 	public final Set<String> allowedServers = new TreeSet<>();
 

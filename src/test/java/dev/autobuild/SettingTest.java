@@ -212,7 +212,7 @@ class SettingTest {
 		int[] counts = new int[3];
 		for (int x = -20; x <= 20; x++) {
 			for (int z = -20; z <= 20; z++) {
-				counts[Targets.slice(x, z, 3)]++;
+				counts[Team.slice(x, z, 3)]++;
 			}
 		}
 		for (int count : counts) {

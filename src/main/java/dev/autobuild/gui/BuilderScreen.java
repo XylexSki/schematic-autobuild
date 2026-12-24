@@ -14,24 +14,19 @@ import java.util.Map;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.ContainerObjectSelectionList;
-import net.minecraft.client.gui.components.Tooltip;
-import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.options.controls.KeyBindsScreen;
 import net.minecraft.network.chat.Component;
-import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.item.ItemStack;
 
 /** Settings on the left, the current build on the right. */
 public final class BuilderScreen extends Screen {
-	private static final int GAP = 6;
-	private static final int HEADER = 25;
-	private static final int BUTTON = 18;
-	private static final int BACK = 0xF0101210;
-	private static final int HEAD = 0xFF1E201E;
-	private static final int TEXT = 0xFFD8D8D8;
-	private static final int GREY = 0xFF9A9A9A;
-	private static final int RED = 0xFFFF6B6B;
+	private static final int GAP = 8;
+	private static final int PAD = 10;
+	private static final int HEADER = 30;
+	private static final int BUTTON = 20;
+	private static final int WIDEST = 230;
+	private static final int TALLEST = 420;
 	private static final String RULES = "Only for single player and for servers whose rules allow automatic building.";
 
 	private final Config config;
@@ -39,7 +34,12 @@ public final class BuilderScreen extends Screen {
 	private Rows rows;
 	private Button run;
 	private Button cancel;
-	private int panel;
+	/** The size of each of the two cards, and where they start. */
+	private int wide;
+	private int tall;
+	private int left;
+	private int right;
+	private int top;
 
 	public BuilderScreen(Config config, Builder builder) {
 		super(Component.literal("Schematic Builder"));
@@ -50,31 +50,34 @@ public final class BuilderScreen extends Screen {
 	@Override
 	protected void init() {
 		double scroll = rows == null ? 0 : rows.scrollAmount();
-		panel = Math.min(210, (width - 3 * GAP) / 2);
+		wide = Math.min(WIDEST, (width - 3 * GAP) / 2);
+		tall = Math.min(TALLEST, height - 2 * GAP);
+		left = (width - 2 * wide - GAP) / 2;
+		right = left + wide + GAP;
+		top = (height - tall) / 2;
 		rows = addRenderableWidget(new Rows());
 		rows.setScrollAmount(scroll);
-		addRenderableWidget(Button.builder(Component.literal(AutoBuild.toggleKey()), b -> minecraft.setScreen(new KeyBindsScreen(this, minecraft.options)))
-			.bounds(GAP + panel - 52, GAP + 4, 30, BUTTON).tooltip(Tooltip.create(Component.literal("Start, pause and resume key. Click to change the keys"))).build());
-		addRenderableWidget(Button.builder(Component.literal("⋮"), b -> minecraft.setScreen(new ConfirmScreen(yes -> {
-			if (yes) {
-				config.all.forEach(Setting::reset);
-			}
-			minecraft.setScreen(this);
-		}, Component.literal("Reset all settings?"), Component.literal("Every Schematic Builder option goes back to its default."))))
-			.bounds(GAP + panel - 20, GAP + 4, 16, BUTTON).tooltip(Tooltip.create(Component.literal("Reset all settings"))).build());
-		int x = 2 * GAP + panel;
-		int half = (panel - 3 * 4) / 2;
-		int y = height - GAP - 2 * (BUTTON + 4);
-		run = addRenderableWidget(Button.builder(Component.empty(), b -> {
+		addRenderableWidget(new Ui.Push("Reset", left + wide - PAD - 38, top + 7, 38, 17, false, () -> minecraft.setScreen(new AskScreen("Reset all settings?",
+			"Every Schematic Builder option goes back to its default.", "Reset", yes -> {
+				if (yes) {
+					config.all.forEach(Setting::reset);
+				}
+				minecraft.setScreen(this);
+			}))));
+		String key = "Key: " + AutoBuild.toggleKey();
+		int size = Math.min(Ui.font().width(key) + 12, wide / 3);
+		addRenderableWidget(new Ui.Push(key, right + wide - PAD - size, top + 7, size, 17, false, () -> minecraft.setScreen(new KeyBindsScreen(this, minecraft.options))));
+		int half = (wide - 2 * PAD - 6) / 2;
+		int y = top + tall - PAD - 2 * BUTTON - 6;
+		run = addRenderableWidget(new Ui.Push("", right + PAD, y, half, BUTTON, true, () -> {
 			// The build only runs while no menu is open.
 			if (builder.state() != Builder.State.RUNNING) {
 				onClose();
 			}
 			builder.toggle();
-		}).bounds(x + 4, y, half, BUTTON).build());
-		cancel = addRenderableWidget(Button.builder(Component.literal("Cancel build"), b -> builder.cancel("Cancelled")).bounds(x + 8 + half, y, half, BUTTON).build());
-		addRenderableWidget(Button.builder(Component.literal("Load or move a schematic"), b -> GuiBase.openGui(new GuiMainMenu()))
-			.bounds(x + 4, y + BUTTON + 4, panel - 8, BUTTON).tooltip(Tooltip.create(Component.literal("Opens the Litematica menu"))).build());
+		}));
+		cancel = addRenderableWidget(new Ui.Push("Cancel build", right + PAD + half + 6, y, half, BUTTON, false, () -> builder.cancel("Cancelled")));
+		addRenderableWidget(new Ui.Push("Load or move a schematic", right + PAD, y + BUTTON + 6, 2 * half + 6, BUTTON, false, () -> GuiBase.openGui(new GuiMainMenu())));
 		tick();
 	}
 
@@ -92,25 +95,43 @@ public final class BuilderScreen extends Screen {
 	@Override
 	public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
 		super.render(g, mouseX, mouseY, delta);
-		g.drawString(font, title, GAP + 8, GAP + 9, TEXT, false);
-		renderBuild(g, 2 * GAP + panel);
+		Ui.title(g, getTitle().getString(), left + PAD, top + 12, wide - 2 * PAD - 44);
+		renderBuild(g);
+		SettingRow row = rows.about();
+		if (row != null) {
+			renderHelp(g, row);
+		}
 	}
 
 	@Override
 	public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float delta) {
-		for (int x : new int[] {GAP, 2 * GAP + panel}) {
-			g.fill(x, GAP, x + panel, height - GAP, BACK);
-			g.fill(x, GAP, x + panel, GAP + HEADER, HEAD);
+		g.fill(0, 0, width, height, 0x70080A0E);
+		for (int x : new int[] {left, right}) {
+			Ui.box(g, x, top, wide, tall, 8, Ui.CARD);
+			g.fill(x + PAD, top + HEADER, x + wide - PAD, top + HEADER + 1, Ui.RAISED);
 		}
 	}
 
-	private void renderBuild(GuiGraphics g, int x) {
+	/** Beside the option, over the other card. */
+	private void renderHelp(GuiGraphics g, SettingRow row) {
+		String help = row.setting instanceof Setting.Num num ? num.help + " From " + Setting.Num.show(num.min) + " to " + Setting.Num.show(num.max) + "." : row.setting.help;
+		int inner = wide - 2 * PAD;
+		int size = Ui.wrapHeight(help, inner) + 27;
+		int y = Math.max(top, Math.min(row.getY(), top + tall - size));
+		// Above the texts and items of the card below it.
+		g.nextStratum();
+		Ui.outline(g, right, y, wide, size, 8, Ui.LINE, 0xFF1D212A);
+		Ui.title(g, row.setting.label, right + PAD, y + 9, inner);
+		Ui.wrap(g, help, right + PAD, y + 23, inner, Ui.DIM);
+	}
+
+	private void renderBuild(GuiGraphics g) {
 		Plan plan = builder.plan();
-		int left = x + 8;
-		int inner = panel - 16;
-		int bottom = height - GAP - 2 * (BUTTON + 4) - 4;
-		g.drawString(font, font.plainSubstrByWidth(plan == null ? "Build" : plan.placement.getName(), inner), left, GAP + 9, TEXT, false);
-		int y = GAP + HEADER + 6;
+		int x = right + PAD;
+		int inner = wide - 2 * PAD;
+		int bottom = top + tall - PAD - 2 * BUTTON - 6 - 8;
+		Ui.title(g, plan == null ? "Build" : plan.placement.getName(), x, top + 12, inner - wide / 3 - 4);
+		int y = top + HEADER + 10;
 		boolean problem = builder.isProblem();
 		String status = builder.status();
 		if (builder.state() == Builder.State.OFF) {
@@ -118,41 +139,39 @@ public final class BuilderScreen extends Screen {
 			problem = here.size() > 1;
 			status = problem ? Builder.OVERLAP : here.isEmpty() ? "Load a schematic, then stand inside its placement and press Start." : "Ready to build: " + here.getFirst().getName();
 		}
-		y = text(g, status, left, y, inner, problem ? RED : TEXT) + 4;
+		Ui.dot(g, x, y + 1, 6, problem ? Ui.RED : builder.state() == Builder.State.RUNNING ? Ui.GREEN : Ui.ACCENT);
+		y = Ui.wrap(g, status, x + 11, y, inner - 11, problem ? Ui.RED : Ui.TEXT) + 6;
 		if (plan != null && plan.isReady() && !plan.cells.isEmpty()) {
 			int total = plan.cells.size();
-			int done = total - plan.left() - plan.wrong();
-			g.fill(left, y, left + inner, y + 3, 0xFF343734);
-			g.fill(left, y, left + (int) ((long) inner * done / total), y + 3, 0xFFF4F4F4);
-			y = text(g, done + " of " + total + " blocks, " + done * 100L / total + "%", left, y + 7, inner, GREY);
+			int done = plan.done();
+			Ui.bar(g, x, y, inner, 5, (double) done / total, Ui.ACCENT);
+			y += 10;
+			Ui.text(g, done + " of " + total + " blocks", x, y, Ui.DIM);
+			Ui.textRight(g, done * 100L / total + "%", x + inner, y, Ui.TEXT);
+			y += 13;
 			if (plan.wrong() > 0) {
-				y = text(g, "Different in the world: " + plan.wrong() + ". AutoBuild never breaks blocks.", left, y, inner, RED);
+				y = Ui.wrap(g, "Different in the world: " + plan.wrong() + ". AutoBuild never breaks blocks.", x, y, inner, Ui.RED) + 2;
 			}
 			List<ItemStack> missing = builder.missing();
-			if (!missing.isEmpty()) {
-				y = text(g, "Missing materials", left, y + 4, inner, TEXT) + 1;
-			}
-			for (ItemStack stack : missing) {
-				if (y + 17 > bottom) {
-					break;
-				}
-				g.renderItem(stack, left, y);
-				g.drawString(font, font.plainSubstrByWidth(stack.getCount() + " " + stack.getItemName().getString(), inner - 20), left + 20, y + 4, GREY, false);
+			if (!missing.isEmpty() && y + 33 < bottom) {
+				Ui.text(g, "Missing materials", x, y + 5, Ui.ACCENT);
 				y += 17;
 			}
+			for (ItemStack stack : missing) {
+				if (y + 18 > bottom) {
+					break;
+				}
+				String count = String.valueOf(stack.getCount());
+				g.renderItem(stack, x, y);
+				Ui.text(g, Ui.cut(stack.getItemName().getString(), inner - 28 - Ui.font().width(count)), x + 21, y + 4, Ui.TEXT);
+				Ui.textRight(g, count, x + inner, y + 4, Ui.DIM);
+				y += 18;
+			}
 		}
-		int lines = font.split(Component.literal(RULES), inner).size();
-		if (y + lines * 10 + 4 < bottom) {
-			text(g, RULES, left, bottom - lines * 10, inner, GREY);
+		int size = Ui.wrapHeight(RULES, inner);
+		if (y + size + 4 < bottom) {
+			Ui.wrap(g, RULES, x, bottom - size, inner, Ui.DIM);
 		}
-	}
-
-	private int text(GuiGraphics g, String text, int x, int y, int width, int color) {
-		for (FormattedCharSequence line : font.split(Component.literal(text), width)) {
-			g.drawString(font, line, x, y, color, false);
-			y += 10;
-		}
-		return y;
 	}
 
 	@Override
@@ -170,8 +189,8 @@ public final class BuilderScreen extends Screen {
 		private List<Setting> shown = List.of();
 
 		Rows() {
-			super(BuilderScreen.this.minecraft, panel, BuilderScreen.this.height - 2 * GAP - HEADER, GAP + HEADER, 22);
-			setX(GAP);
+			super(BuilderScreen.this.minecraft, wide - 4, tall - HEADER - 1 - 6, top + HEADER + 1, 22);
+			setX(left + 2);
 			centerListVertically = false;
 			update();
 		}
@@ -182,24 +201,42 @@ public final class BuilderScreen extends Screen {
 			if (!now.equals(shown)) {
 				shown = now;
 				clearEntries();
-				now.forEach(setting -> addEntry(made.computeIfAbsent(setting, SettingRow::of), SettingRow.height(setting)));
+				now.forEach(setting -> {
+					if (config.headings.containsKey(setting)) {
+						addEntry(new SettingRow.Heading(config.headings.get(setting)), SettingRow.Heading.HEIGHT);
+					}
+					addEntry(made.computeIfAbsent(setting, SettingRow::of), SettingRow.height(setting));
+				});
 				setScrollAmount(scrollAmount());
 			}
 		}
 
+		/** The option below the mouse, or the one that the keyboard is on. */
+		SettingRow about() {
+			SettingRow row = minecraft.getLastInputType().isKeyboard() ? isFocused() ? getFocused() : null : getHovered();
+			return row == null || row.setting == null ? null : row;
+		}
+
 		@Override
 		public int getRowWidth() {
-			return width - 12;
+			return width - 14;
 		}
 
 		@Override
 		public int getRowLeft() {
-			return getX() + 3;
+			return getX() + 4;
 		}
 
 		@Override
 		protected int scrollBarX() {
 			return getRight() - 7;
+		}
+
+		@Override
+		protected void renderScrollbar(GuiGraphics g, int mouseX, int mouseY) {
+			if (scrollbarVisible()) {
+				Ui.box(g, scrollBarX() + 2, scrollBarY(), 3, scrollerHeight(), 1.5, isOverScrollbar(mouseX, mouseY) ? Ui.DIM : Ui.LINE);
+			}
 		}
 
 		@Override

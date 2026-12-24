@@ -477,6 +477,10 @@ public final class Plan {
 		return left;
 	}
 
+	public int done() {
+		return cells.size() - left - wrong;
+	}
+
 	public int wrong() {
 		return wrong;
 	}

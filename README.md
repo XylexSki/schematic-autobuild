@@ -14,7 +14,7 @@ You need Java 21 and these mods for 1.21.11 in your `mods` folder:
 | Fabric API | 0.141.7+1.21.11 | Keys, HUD, tick events |
 | Litematica | 0.26.17 | Loads schematics and shows them in the world |
 | MaLiLib | 0.27.21 | Litematica needs it |
-| `autobuild-1.10.0.jar` | | This mod |
+| `autobuild-1.11.0.jar` | | This mod |
 
 The server needs nothing.
 
@@ -37,9 +37,21 @@ Change them in Options > Controls > Key Binds > AutoBuild.
 
 **Next block:** a white outline and a white line from your feet show the block that comes next, also through walls. The way there is red. Turn it off with Show next block. F1 hides it too.
 
-**Status:** the lines in the bottom left corner show the speed, what it is doing, this session and how many blocks are left. News, such as a purchase, shows above them for 10 seconds. Only a message that is wider than your screen goes to the chat, in red. Nobody else sees it.
+**Status:** the cards in the bottom left corner show what it is doing, the speed, this session and how many blocks are left. News, such as a purchase, shows on a line above them for 10 seconds. Only a message that is wider than your screen goes to the chat, in red. Nobody else sees it.
 
 In both modes the mod waits while you use attack, use or, in Auto, a walking key, and while a menu is open.
+
+### Teamwork
+
+Off until you turn it on. Everyone who builds the same schematic needs AutoBuild with Teamwork on. Each layer is split like a pizza between you and the players within 64 blocks. You do your part first, then help with the rest.
+
+While your build runs, each player has a color:
+
+- The blocks that are left on the lowest open layer have the color of the player whose part they are in. It shows up to 400 of them, within 24 blocks of you.
+- The next block of each player has an outline in their color, with a line from their feet. Your way is in your color too, instead of red.
+- The card in the bottom left corner lists the names with their colors.
+
+The mods do not talk to each other. So the next block of the others is a guess: the closest one in their part. A player who only stands near you counts as a builder too, because the mod cannot tell. The colors are the same on every screen when all of you see the same players nearby. Show next block turns the markers off.
 
 ### Walking
 
@@ -183,7 +195,7 @@ Turns speed up, slow down and bend a little. For a block that has a direction, s
 
 `config/autobuild.json`, or the menu. Hover an option for help. Values outside the limits are corrected and broken values go back to the default.
 
-- **Type a value:** click the number, type, press Enter. Red means it is not a number inside the limits, and then nothing changes. Hover the number to see the limits. The slider moves in bigger steps.
+- **Type a value:** click the number, type, press Enter. Red means it is not a number inside the limits, and then nothing changes. Hover the option to see the limits. The slider moves in bigger steps.
 - **Hidden options:** an option that belongs to a switch only shows while that switch is on.
 - **Placement stability:** a block that has a direction waits until you stood still for a whole tick, also when easy place turns it.
 - **Hold aim:** after a block with a direction, the camera stays for this long before it turns to a normal block or walks on. The game works in steps of 50 ms, so 135 ms becomes 150 ms. Off is the same as 0.
@@ -208,6 +220,7 @@ Litematica and MaLiLib come from `https://masa.dy.fi/maven/sakura-ryoko`.
 | `Fit` | Which block properties count |
 | `Clicks` | Finds the spot, rotation and crouch for a block |
 | `Targets` | Picks the next block and where to stand |
+| `Team` | Who does which part of a layer, and the colors |
 | `PathSearch`, `WorldGround`, `Walker` | Finding a way, then walking, sprinting, swimming and jumping |
 | `EasyPlace`, `mixin/` | Your own clicks, checked against the schematic, and the view that the server is told for them |
 | `Aim`, `Keys`, `Stock` | Camera, keys, inventory |
@@ -225,3 +238,4 @@ MIT, see `LICENSE`. Written from scratch. Ideas for the menu, path search and pa
 - The confirm page (red pane left, item, lime pane right) follows [UltimateDonutSMP-V2](https://github.com/BeestoXd/UltimateDonutSMP-V2/issues/251), a public copy of the DonutSMP menus. No code was copied.
 - Versions: [Fabric example mod, branch 1.21.11](https://github.com/FabricMC/fabric-example-mod/tree/1.21.11), [Fabric Maven](https://maven.fabricmc.net/), [Mojang version manifest](https://piston-meta.mojang.com/mc/game/version_manifest_v2.json)
 - [Litematica](https://github.com/sakura-ryoko/litematica) and [MaLiLib](https://github.com/sakura-ryoko/malilib) for 1.21.11, both LGPL-3.0, from [their Maven](https://masa.dy.fi/maven/sakura-ryoko/). They are used through their public classes and are not included in the jar.
+- The letters in the menu and the status cards are [Inter](https://github.com/rsms/inter), cut down to Latin letters. It is under the SIL Open Font License 1.1, which is in the jar as `assets/autobuild/font/ofl.txt`. Other letters use the font of the game.

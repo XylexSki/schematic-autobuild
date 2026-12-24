@@ -1,0 +1,14 @@
+{
+	"providers": [
+		{
+			"type": "ttf",
+			"file": "autobuild:text.ttf",
+			"size": 9,
+			"oversample": 1
+		},
+		{
+			"type": "reference",
+			"id": "minecraft:default"
+		}
+	]
+}

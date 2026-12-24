@@ -1,5 +1,6 @@
 package dev.autobuild.test;
 
+import com.mojang.authlib.GameProfile;
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.autobuild.AutoBuild;
 import dev.autobuild.Builder;
@@ -8,6 +9,7 @@ import dev.autobuild.Clicks;
 import dev.autobuild.Config;
 import dev.autobuild.Fit;
 import dev.autobuild.Plan;
+import dev.autobuild.gui.AskScreen;
 import dev.autobuild.gui.BuilderScreen;
 import fi.dy.masa.litematica.data.DataManager;
 import fi.dy.masa.litematica.schematic.LitematicaSchematic;
@@ -21,11 +23,15 @@ import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Random;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Stream;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -41,19 +47,21 @@ import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.minecraft.ChatFormatting;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.KeyMapping;
+import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Gui;
 import net.minecraft.client.gui.components.AbstractScrollArea;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.events.ContainerEventHandler;
-import net.minecraft.client.gui.screens.ConfirmScreen;
+import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.DisconnectedScreen;
 import net.minecraft.client.gui.screens.inventory.ContainerScreen;
 import net.minecraft.client.gui.screens.inventory.CrafterScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.input.MouseButtonInfo;
+import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -73,6 +81,8 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -176,6 +186,7 @@ public final class BuildTest implements FabricClientGameTest {
 		tests.put("flick", this::flicksToTurnedBlocks);
 		tests.put("steak", this::giveInsteadOfAuctions);
 		tests.put("outline", this::outlinesTheNextBlock);
+		tests.put("team", this::teamColors);
 		tests.put("easy", this::easyPlace);
 		tests.put("clicks", this::easyPlaceClicks);
 		tests.put("facing", this::buildsWithEasyPlace);
@@ -621,13 +632,14 @@ public final class BuildTest implements FabricClientGameTest {
 		BlockPos corner = at(nextX, GROUND, 0);
 		SchematicPlacement placement = place("wrong", blocks, corner);
 		give(blocks);
-		command("setblock " + text(corner) + " dirt");
+		// Not dirt: grass can grow over it.
+		command("setblock " + text(corner) + " bricks");
 		start(placement, corner.offset(1, 0, 1));
 		waitFor(() -> state() != State.RUNNING, "stops");
 		check(state() == State.PAUSED && status().contains("Stone at " + corner.offset(3, 3, 3).toShortString() + " has no block next to it to click on")
 			&& status().contains("Different in the world: 1, first: Stone") && status().contains("Place by hand: 1 Water"), status());
 		check(status().contains("Oak Log at " + corner.offset(3, 0, 0).toShortString() + " needs a block on its east or west side to click on"), status());
-		check(onServer(corner).is(state("dirt").getBlock()), "the dirt was changed");
+		check(onServer(corner).is(state("bricks").getBlock()), "the bricks are now " + onServer(corner));
 	}
 
 	private void printerDoesNotWalk() {
@@ -672,9 +684,22 @@ public final class BuildTest implements FabricClientGameTest {
 		draw(true);
 		context.getInput().pressKey(GLFW.GLFW_KEY_B);
 		context.waitTicks(3);
+		context.getInput().pressKey(GLFW.GLFW_KEY_TAB);
+		for (int i = 0; i < 20 && !focused().startsWith("Aim speed"); i++) {
+			context.getInput().pressKey(GLFW.GLFW_KEY_DOWN);
+			context.waitTick();
+		}
+		check(focused().startsWith("Aim speed"), "the arrow keys do not get past a heading, but to " + focused());
+		context.getInput().pressKey(GLFW.GLFW_KEY_DOWN);
+		context.waitTicks(2);
+		context.takeScreenshot("menu-keyboard");
+		scroll(0);
 		typesValues();
 		scroll(0.62);
+		context.getInput().setCursorPos(360, 400);
+		context.waitTicks(2);
 		context.takeScreenshot("menu-supplies");
+		context.getInput().setCursorPos(5, 5);
 		scroll(1);
 		click("Support");
 		context.getInput().typeChars("packed");
@@ -690,6 +715,10 @@ public final class BuildTest implements FabricClientGameTest {
 		click("Debug");
 		context.waitTicks(3);
 		context.takeScreenshot("menu-support");
+		context.getInput().resizeWindow(640, 480);
+		draw(true);
+		context.waitTicks(2);
+		context.takeScreenshot("menu-small");
 		check(AutoBuild.config().webhook.get().equals("https://example.org/hook") && AutoBuild.config().debug.get(), "webhook or debug not set");
 		context.getInput().pressKey(GLFW.GLFW_KEY_ESCAPE);
 		context.waitTicks(2);
@@ -806,6 +835,16 @@ public final class BuildTest implements FabricClientGameTest {
 			rows.setScrollAmount(rows.maxScrollAmount() * part);
 		});
 		context.waitTicks(3);
+	}
+
+	private String focused() {
+		return context.computeOnClient(mc -> {
+			GuiEventListener focused = mc.screen;
+			while (focused instanceof ContainerEventHandler container && container.getFocused() != null) {
+				focused = container.getFocused();
+			}
+			return focused instanceof AbstractWidget widget ? widget.getMessage().getString() : "nothing";
+		});
 	}
 
 	/** The option or button with this name in the settings list. */
@@ -1202,6 +1241,56 @@ public final class BuildTest implements FabricClientGameTest {
 		finish("outline");
 		compare(placement);
 		check(drawn().count() == 0, "it still draws after the build");
+	}
+
+	/** Each player's part of the layer, next block and line have one color. Alone, it is white again. */
+	private void teamColors() {
+		Map<BlockPos, String> blocks = new LinkedHashMap<>();
+		for (int i = 0; i < 81; i++) {
+			blocks.put(at(i % 9, 0, i / 9), "stone");
+		}
+		BlockPos corner = at(nextX, GROUND, 0);
+		// The mod's font has no Cyrillic letters, so these come from the game.
+		SchematicPlacement placement = place("team \u0414\u043E\u043C", blocks, corner);
+		give(blocks);
+		List<RemotePlayer> mates = context.computeOnClient(mc -> {
+			AutoBuild.config().teamwork.set(true);
+			List<RemotePlayer> made = new ArrayList<>();
+			for (String name : List.of("Alex", "Somebody_Else_16")) {
+				RemotePlayer mate = new RemotePlayer(mc.level, new GameProfile(new UUID(made.size() == 0 ? Long.MIN_VALUE : Long.MAX_VALUE, 1), name));
+				mate.setId(-100 - made.size());
+				mate.snapTo(corner.getX() + (made.isEmpty() ? 0.5 : 8.5), GROUND + 1, 7.5, 180, 0);
+				mc.level.addEntity(mate);
+				made.add(mate);
+			}
+			mc.player.setXRot(35);
+			return made;
+		});
+		start(placement, corner.offset(4, 0, 1));
+		waitFor(() -> blocks() >= 3, "team builds");
+		context.runOnClient(mc -> {
+			List<SimpleGizmoCollector.GizmoInstance> all = List.copyOf(mc.getPerTickGizmos());
+			Map<Vec3, Integer> parts = new HashMap<>();
+			all.stream().filter(gizmo -> !gizmo.isAlwaysOnTop() && gizmo.gizmo() instanceof CuboidGizmo).map(gizmo -> (CuboidGizmo) gizmo.gizmo())
+				.forEach(box -> parts.put(box.aabb().getCenter(), box.style().stroke() & 0xFFFFFF));
+			check(Math.abs(parts.size() - AutoBuild.builder().plan().left()) <= 1 && Set.copyOf(parts.values()).size() == 3, parts.size() + " blocks marked in " + Set.copyOf(parts.values()));
+			Set<Integer> seen = new HashSet<>();
+			for (Player player : List.of(mc.player, mates.get(0), mates.get(1))) {
+				LineGizmo line = all.stream().filter(gizmo -> gizmo.isAlwaysOnTop() && gizmo.gizmo() instanceof LineGizmo to && parts.containsKey(to.end())
+					&& to.start().distanceTo(player.position()) < 0.5).map(gizmo -> (LineGizmo) gizmo.gizmo()).findFirst().orElseThrow(() -> new AssertionError("no line from " + player));
+				int color = line.color() & 0xFFFFFF;
+				check(seen.add(color) && parts.get(line.end()) == color, player + " has a line in " + color + " to a block in " + parts.get(line.end()));
+				check(all.stream().anyMatch(gizmo -> gizmo.isAlwaysOnTop() && gizmo.gizmo() instanceof CuboidGizmo box && box.aabb().getCenter().equals(line.end())
+					&& (box.style().stroke() & 0xFFFFFF) == color), player + " has no outline in their color");
+			}
+		});
+		context.runOnClient(mc -> mc.options.setCameraType(CameraType.THIRD_PERSON_BACK));
+		screenshot("team");
+		context.runOnClient(mc -> mc.options.setCameraType(CameraType.FIRST_PERSON));
+		context.runOnClient(mc -> mates.forEach(mate -> mc.level.removeEntity(mate.getId(), Entity.RemovalReason.DISCARDED)));
+		waitFor(() -> drawn().anyMatch(gizmo -> gizmo.gizmo() instanceof CuboidGizmo box && box.style().stroke() == 0xFFFFFFFF), "white when alone");
+		finish("team");
+		compare(placement);
 	}
 
 	/** What the mod drew in the last tick, seen through walls. */
@@ -1962,7 +2051,7 @@ public final class BuildTest implements FabricClientGameTest {
 			teleport(at(nextX + 1, GROUND, 1));
 			context.getInput().pressKey(GLFW.GLFW_KEY_H);
 			context.waitTicks(3);
-			check(state() == State.OFF && context.computeOnClient(mc -> mc.screen instanceof ConfirmScreen), "no question before building on a server");
+			check(state() == State.OFF && context.computeOnClient(mc -> mc.screen instanceof AskScreen), "no question before building on a server");
 			screenshot("server-question");
 			context.waitTicks(20);
 			context.clickScreenButton("It is allowed");

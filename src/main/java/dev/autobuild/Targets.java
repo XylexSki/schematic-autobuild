@@ -8,14 +8,12 @@ import java.util.Comparator;
 import java.util.Deque;
 import java.util.Iterator;
 import java.util.List;
-import java.util.UUID;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
@@ -43,7 +41,6 @@ final class Targets {
 	/** One and a half hearts, only for players with at least this health, and with blocks to get up again. */
 	private static final double DEEP_DROP = 6;
 	private static final float HEALTHY = 14;
-	private static final double TEAM_RANGE = 64;
 	/** Path costs: close by, then without a drop the player cannot jump back up, then everything. */
 	private static final double[] RANGES = {8, PathSearch.NO_WAY_BACK, Double.MAX_VALUE};
 
@@ -277,18 +274,10 @@ final class Targets {
 	/** Lowest first, then the own slice, then redstone sources last, then by distance. */
 	private Comparator<Cell> order(LocalPlayer player, int nearestFirst) {
 		Comparator<Cell> order = Comparator.comparingInt(cell -> cell.pos.getY());
-		if (config.teamwork.get()) {
-			List<UUID> team = player.level().players().stream().filter(p -> !p.isSpectator() && p.distanceTo(player) < TEAM_RANGE)
-				.map(p -> p.getUUID()).sorted().toList();
-			int me = team.indexOf(player.getUUID());
-			BlockPos center = plan.center();
-			order = order.thenComparing(cell -> slice(cell.pos.getX() - center.getX(), cell.pos.getZ() - center.getZ(), team.size()) != me);
+		Team team = Team.of(player, config, plan);
+		if (!team.isAlone()) {
+			order = order.thenComparing(cell -> team.owner(cell.pos) != player);
 		}
 		return order.thenComparing(cell -> cell.wanted.isSignalSource()).thenComparingDouble(cell -> nearestFirst * cell.pos.distToCenterSqr(player.position()));
-	}
-
-	/** Which of the equal pizza slices around the middle this spot is in. */
-	static int slice(int dx, int dz, int slices) {
-		return Math.clamp((int) ((Mth.atan2(dz, dx) + Math.PI) / (2 * Math.PI) * slices), 0, slices - 1);
 	}
 }

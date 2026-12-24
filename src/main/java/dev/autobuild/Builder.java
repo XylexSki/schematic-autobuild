@@ -8,6 +8,7 @@ import dev.autobuild.Plan.Cell;
 import dev.autobuild.Plan.Layer;
 import dev.autobuild.Targets.Stand;
 import dev.autobuild.Targets.Target;
+import dev.autobuild.gui.AskScreen;
 import fi.dy.masa.litematica.config.Configs;
 import fi.dy.masa.litematica.schematic.placement.SchematicPlacement;
 import java.util.ArrayDeque;
@@ -24,16 +25,17 @@ import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.inventory.AbstractSignEditScreen;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.PlayerInfo;
+import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.gizmos.GizmoStyle;
 import net.minecraft.gizmos.Gizmos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.ARGB;
 import net.minecraft.util.Util;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.effect.MobEffects;
@@ -85,6 +87,10 @@ public final class Builder {
 	private static final int NEWS_TICKS = 200;
 	private static final int NEXT_COLOR = 0xFFFFFFFF;
 	private static final int WAY_COLOR = 0xFFFF3B3B;
+	/** How often it looks again whose blocks are left. */
+	private static final int MARK_TICKS = 10;
+	private static final int MARK_RANGE = 24;
+	private static final int MOST_MARKS = 400;
 
 	private final Minecraft mc = Minecraft.getInstance();
 	private final Config config;
@@ -124,6 +130,11 @@ public final class Builder {
 	/** The block with the outline. */
 	private Cell next;
 	private int nextUntil;
+	/** The closest blocks of this layer that are left, while others build along. */
+	private List<Cell> marks = List.of();
+	private int marksUntil;
+	/** The block that probably comes next for each of the others. */
+	private final Map<AbstractClientPlayer, Cell> theirs = new HashMap<>();
 	/** Hold aim: until then, only the next block with a direction may turn the camera. */
 	private int viewUntil;
 	private int holdUntil;
@@ -189,6 +200,7 @@ public final class Builder {
 		breakUntil = 0;
 		nextBreak = config.blockCount.asInt();
 		retryAt = 0;
+		marksUntil = 0;
 		recent.clear();
 		eatAt = 0;
 		newsUntil = 0;
@@ -206,16 +218,16 @@ public final class Builder {
 		if (server == null || config.allowedServers.contains(server)) {
 			return true;
 		}
-		mc.setScreen(new ConfirmScreen(yes -> {
-			mc.setScreen(null);
-			if (yes) {
-				config.allowedServers.add(server);
-				config.save();
-				then.run();
-			}
-		}, Component.literal("Does this server allow automatic building?"), Component.literal("AutoBuild walks and places blocks for you. It can also eat, buy, sell"
+		mc.setScreen(new AskScreen("Does this server allow automatic building?", "AutoBuild walks and places blocks for you. It can also eat, buy, sell"
 			+ " and use homes if you turn that on. Many servers forbid that and may ban you for it. Only continue if the rules of " + server + " clearly allow it, or you have permission."
-			+ " AutoBuild does not hide itself."), Component.literal("It is allowed"), Component.literal("Cancel")));
+			+ " AutoBuild does not hide itself.", "It is allowed", yes -> {
+				mc.setScreen(null);
+				if (yes) {
+					config.allowedServers.add(server);
+					config.save();
+					then.run();
+				}
+			}));
 		return false;
 	}
 
@@ -262,6 +274,8 @@ public final class Builder {
 		plan = null;
 		targets = null;
 		level = null;
+		marks = List.of();
+		theirs.clear();
 		say(message, isProblem);
 		hideAt = tick + 200;
 	}
@@ -341,6 +355,12 @@ public final class Builder {
 		return missing;
 	}
 
+	/** Null while nobody else builds along. */
+	Team team() {
+		Team team = plan == null || mc.player == null ? null : Team.of(mc.player, config, plan);
+		return team == null || team.isAlone() ? null : team;
+	}
+
 	/** Empty when nothing happened lately. */
 	public String news() {
 		return tick < newsUntil ? news : "";
@@ -352,14 +372,14 @@ public final class Builder {
 
 	private void say(String message, boolean isProblem) {
 		if (isProblem && !message.equals(status)) {
-			post(message, Hud.STATUS + message);
+			post(message);
 		}
 		status = message;
 		problem = isProblem;
 	}
 
 	private void tell(String message, boolean isProblem) {
-		if (post(message, message)) {
+		if (post(message)) {
 			news = message;
 			badNews = isProblem;
 			newsUntil = tick + NEWS_TICKS;
@@ -367,9 +387,9 @@ public final class Builder {
 	}
 
 	/** Sends it to the webhook, and to chat only when it is too long for its line on the screen. True when the line has room for it. */
-	private boolean post(String message, String line) {
+	private boolean post(String message) {
 		Webhook.send(config.webhook.get(), message);
-		boolean fits = Hud.fits(line);
+		boolean fits = Hud.fits(message);
 		if (!fits && mc.player != null) {
 			mc.player.displayClientMessage(Component.literal("[AutoBuild] ").withStyle(ChatFormatting.GOLD)
 				.append(Component.literal(message).withStyle(ChatFormatting.RED)), false);
@@ -442,11 +462,19 @@ public final class Builder {
 		}
 	}
 
-	/** Outlines the next block, with a line from the player's feet to it and the way there in red, all through walls. Only works inside a tick. */
+	/**
+	 * Outlines the next block, with a line from the player's feet to it and the way there in red, all through walls. In a team, all of
+	 * it has the color of the player instead. Only works inside a tick.
+	 */
 	private void draw(LocalPlayer player) {
 		if (state != State.RUNNING || !config.showNext.get() || mc.options.hideGui) {
 			return;
 		}
+		Team team = team();
+		if (team != null) {
+			drawTeam(player, team);
+		}
+		int color = team == null ? NEXT_COLOR : team.color(player);
 		List<Vec3> way = walker.way();
 		if (job != null || !way.isEmpty()) {
 			next = job != null ? job.cell() : targets.farCell();
@@ -459,11 +487,59 @@ public final class Builder {
 		Vec3 last = feet;
 		for (Vec3 spot : way) {
 			Vec3 to = spot.add(0, 0.1, 0);
-			Gizmos.line(last, to, WAY_COLOR, 3).setAlwaysOnTop();
+			Gizmos.line(last, to, team == null ? WAY_COLOR : color, 3).setAlwaysOnTop();
 			last = to;
 		}
-		Gizmos.line(feet, Vec3.atCenterOf(next.pos), NEXT_COLOR, 2).setAlwaysOnTop();
-		Gizmos.cuboid(new AABB(next.pos).inflate(0.01), GizmoStyle.strokeAndFill(NEXT_COLOR, 2, 0x40FFFFFF)).setAlwaysOnTop();
+		drawNext(feet, next, color);
+	}
+
+	private static void drawNext(Vec3 feet, Cell cell, int color) {
+		Gizmos.line(feet, Vec3.atCenterOf(cell.pos), color, 2).setAlwaysOnTop();
+		Gizmos.cuboid(new AABB(cell.pos).inflate(0.01), GizmoStyle.strokeAndFill(color, 2, ARGB.color(0x40, color))).setAlwaysOnTop();
+	}
+
+	/** Paints the blocks that are left on this layer in the color of the player whose part they are in, and outlines the next one of each. */
+	private void drawTeam(LocalPlayer player, Team team) {
+		if (tick >= marksUntil) {
+			marksUntil = tick + MARK_TICKS;
+			Layer layer = plan.lowestOpen();
+			List<Cell> cells = layer == null ? List.of() : layer.cells;
+			marks = cells.stream().filter(cell -> cell.isOpen() && cell.pos.closerToCenterThan(player.position(), MARK_RANGE))
+				.sorted(Comparator.comparingDouble(cell -> cell.pos.distToCenterSqr(player.position()))).limit(MOST_MARKS).toList();
+			theirs.clear();
+			for (AbstractClientPlayer mate : team.players()) {
+				Cell cell = mate == player ? null : nextOf(mate, team, cells);
+				if (cell != null) {
+					theirs.put(mate, cell);
+				}
+			}
+		}
+		for (Cell cell : marks) {
+			if (cell.isOpen()) {
+				int color = team.color(team.owner(cell.pos));
+				// A bit bigger than the block that Litematica shows there, which would hide it.
+				Gizmos.cuboid(new AABB(cell.pos).inflate(0.01), GizmoStyle.strokeAndFill(color, 1.5F, ARGB.color(0x60, color)));
+			}
+		}
+		theirs.forEach((mate, cell) -> {
+			if (cell.isOpen() && team.players().contains(mate)) {
+				drawNext(mate.position().add(0, 0.1, 0), cell, team.color(mate));
+			}
+		});
+	}
+
+	/** Nothing tells this mod what the others do. Theirs would start with the closest block in their part, and so does this guess. */
+	private static Cell nextOf(AbstractClientPlayer mate, Team team, List<Cell> cells) {
+		Cell next = null;
+		double least = Double.MAX_VALUE;
+		for (Cell cell : cells) {
+			double away = cell.pos.distToCenterSqr(mate.position());
+			if (cell.isOpen() && away < least && team.owner(cell.pos) == mate) {
+				next = cell;
+				least = away;
+			}
+		}
+		return next;
 	}
 
 	/** AFK performance: draws fewer frames while the build runs and the player is away. */
@@ -884,7 +960,7 @@ public final class Builder {
 			pause(rest, true);
 		} else {
 			String message = "Done. Blocks placed: " + blocks + (rest.isEmpty() ? "" : ". " + rest);
-			post(message, Hud.STATUS + message);
+			post(message);
 			end(message, false);
 		}
 	}

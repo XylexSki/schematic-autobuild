@@ -51,6 +51,8 @@ public final class Plan {
 		public int skipUntil;
 		/** How often placing blocks to get to it was tried. */
 		public int helped;
+		/** Placement stability found no way to place it while standing. */
+		boolean mayCrouch;
 		private int need;
 		private boolean left = true;
 		private boolean open;
@@ -452,7 +454,10 @@ public final class Plan {
 	}
 
 	public void unblockAll() {
-		cells.forEach(cell -> block(cell, null));
+		cells.forEach(cell -> {
+			block(cell, null);
+			cell.mayCrouch = false;
+		});
 	}
 
 	/** The lowest layer with something to do, or null. */

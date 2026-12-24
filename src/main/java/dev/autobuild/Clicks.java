@@ -54,7 +54,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 public final class Clicks {
 	/**
 	 * Look at point and click. With jump set, look along it from the start, jump, and click in the air to build below yourself.
-	 * With turned set, the block needs another view than the one to the point, which easy place tells the server.
+	 * With turned set, the block needs another view than the one to the point, which easy place or another mod tells the server.
 	 */
 	public record Click(Vec3 point, boolean sneak, Vec3 jump, boolean turned) {
 		/** From the eyes to the point, for a player who crouches as planned. */
@@ -76,33 +76,37 @@ public final class Clicks {
 	private Clicks() {
 	}
 
-	/** The best click for a player standing at feet, or null. With mayTurn, easy place may turn the block when no own view does. */
-	public static Click find(LocalPlayer player, Cell cell, Vec3 feet, ItemStack stack, boolean preferSneak, boolean mayTurn) {
+	/**
+	 * The best click for a player standing at feet, or null. With mayTurn, easy place may turn the block when no own view does.
+	 * With upright, the player only crouches to click on a block that would open.
+	 */
+	public static Click find(LocalPlayer player, Cell cell, Vec3 feet, ItemStack stack, boolean preferSneak, boolean mayTurn, boolean upright) {
 		boolean mustStand = cell.status == Status.CLICK || player.getAbilities().flying;
 		boolean turn = mayTurn && cell.status != Status.CLICK && Fit.turnsWithView(cell.wanted);
-		Click click = findWith(player, cell, feet, stack, preferSneak && !mustStand, turn);
-		return click != null || mustStand ? click : findWith(player, cell, feet, stack, !preferSneak, turn);
+		boolean sneak = preferSneak && !mustStand;
+		Click click = findWith(player, cell, feet, stack, sneak, turn, upright);
+		return click != null || mustStand ? click : findWith(player, cell, feet, stack, !sneak, turn, upright);
 	}
 
-	private static Click findWith(LocalPlayer player, Cell cell, Vec3 feet, ItemStack stack, boolean sneak, boolean mayTurn) {
+	private static Click findWith(LocalPlayer player, Cell cell, Vec3 feet, ItemStack stack, boolean sneak, boolean mayTurn, boolean upright) {
 		Vec3 eye = feet.add(0, player.getEyeHeight(sneak ? Pose.CROUCHING : Pose.STANDING), 0);
 		if (eye.distanceToSqr(Vec3.atCenterOf(cell.pos)) > Mth.square(player.blockInteractionRange() + 1.8) || isUnsupported(player.level(), cell)) {
 			return null;
 		}
-		Click click = findAt(player, cell, feet, eye, stack, sneak, SPOTS, false);
+		Click click = findAt(player, cell, feet, eye, stack, sneak, SPOTS, false, upright);
 		if (click == null && Fit.hasDirection(cell.wanted)) {
-			click = findAt(player, cell, feet, eye, stack, sneak, EDGE_SPOTS, false);
+			click = findAt(player, cell, feet, eye, stack, sneak, EDGE_SPOTS, false, upright);
 		}
-		return click == null && mayTurn ? findAt(player, cell, feet, eye, stack, sneak, SPOTS, true) : click;
+		return click == null && mayTurn ? findAt(player, cell, feet, eye, stack, sneak, SPOTS, true, upright) : click;
 	}
 
-	private static Click findAt(LocalPlayer player, Cell cell, Vec3 feet, Vec3 eye, ItemStack stack, boolean sneak, double[] spots, boolean turned) {
-		Click click = findOn(player, cell, feet, eye, stack, sneak, cell.pos, null, spots, turned);
+	private static Click findAt(LocalPlayer player, Cell cell, Vec3 feet, Vec3 eye, ItemStack stack, boolean sneak, double[] spots, boolean turned, boolean upright) {
+		Click click = findOn(player, cell, feet, eye, stack, sneak, cell.pos, null, spots, turned, upright);
 		if (click != null || cell.status == Status.CLICK) {
 			return click;
 		}
 		for (Direction side : Direction.values()) {
-			click = findOn(player, cell, feet, eye, stack, sneak, cell.pos.relative(side), side.getOpposite(), spots, turned);
+			click = findOn(player, cell, feet, eye, stack, sneak, cell.pos.relative(side), side.getOpposite(), spots, turned, upright);
 			if (click != null) {
 				return click;
 			}
@@ -111,10 +115,12 @@ public final class Clicks {
 	}
 
 	/** Tries spots on one block, on one face or, when face is null, on all of them. */
-	private static Click findOn(LocalPlayer player, Cell cell, Vec3 feet, Vec3 eye, ItemStack stack, boolean sneak, BlockPos target, Direction face, double[] spots, boolean turned) {
+	private static Click findOn(LocalPlayer player, Cell cell, Vec3 feet, Vec3 eye, ItemStack stack, boolean sneak, BlockPos target, Direction face, double[] spots, boolean turned,
+		boolean upright) {
 		Level level = player.level();
 		BlockState state = level.getBlockState(target);
-		if (state.isAir() || !sneak && cell.status != Status.CLICK && opensOnClick(level, target, state)) {
+		boolean opens = cell.status != Status.CLICK && opensOnClick(level, target, state);
+		if (state.isAir() || opens && !sneak || !opens && sneak && upright) {
 			return null;
 		}
 		for (AABB box : state.getShape(level, target, CollisionContext.of(player)).toAabbs()) {
@@ -148,7 +154,7 @@ public final class Clicks {
 			&& (turned ? givesTurned(player, cell, feet, hit, stack, sneak) : gives(player, cell, feet, hit, stack, sneak, yaw(look), pitch(look)));
 	}
 
-	/** Whether any view gives the wanted block. Easy place then takes the one closest to the player's own. */
+	/** Whether any view gives the wanted block. Easy place then takes the one closest to the player's own, and another mod its own one. */
 	private static boolean givesTurned(LocalPlayer player, Cell cell, Vec3 feet, BlockHitResult hit, ItemStack stack, boolean sneak) {
 		float part = cell.wanted.hasProperty(BlockStateProperties.ROTATION_16) ? 22.5F : 90;
 		for (float pitch : TURNED_PITCHES) {
@@ -283,15 +289,21 @@ public final class Clicks {
 		return Fit.hasDirection(cell.wanted) ? "needs a place to stand from where it faces the right way" : "cannot be reached on foot";
 	}
 
-	/** Clicks with the item in hand when the crosshair is right for this block. False when something moved in between. */
-	static boolean click(LocalPlayer player, Cell cell, boolean sneak) {
+	/** Clicks with the item in hand when the crosshair is right for this block. False when something moved in between. With turned, another mod turns the block. */
+	static boolean click(LocalPlayer player, Cell cell, boolean sneak, boolean turned) {
 		Minecraft mc = Minecraft.getInstance();
 		mc.gameRenderer.pick(1);
 		if (!(mc.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK
-			|| !gives(player, cell, player.position(), hit, player.getMainHandItem(), sneak, player.getYRot(), player.getXRot())) {
+			|| !(turned ? givesTurned(player, cell, player.position(), hit, player.getMainHandItem(), sneak)
+				: gives(player, cell, player.position(), hit, player.getMainHandItem(), sneak, player.getYRot(), player.getXRot()))) {
 			return false;
 		}
-		use(player, hit);
+		if (turned) {
+			// The whole right click of the game, because the other mod may step in anywhere.
+			mc.startUseItem();
+		} else {
+			use(player, hit);
+		}
 		return true;
 	}
 

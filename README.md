@@ -14,7 +14,7 @@ You need Java 21 and these mods for 1.21.11 in your `mods` folder:
 | Fabric API | 0.141.7+1.21.11 | Keys, HUD, tick events |
 | Litematica | 0.26.17 | Loads schematics and shows them in the world |
 | MaLiLib | 0.27.21 | Litematica needs it |
-| `autobuild-1.11.1.jar` | | This mod |
+| `autobuild-1.12.0.jar` | | This mod |
 
 The server needs nothing.
 
@@ -55,8 +55,11 @@ The mods do not talk to each other. So the next block of the others is a guess: 
 
 ### Walking
 
+Auto finishes one layer at a time. It builds everything in reach, then walks to a block close by. It prefers blocks with little left to build around them, so it does not have to come back for leftovers, and it stands where many open blocks are in reach.
+
 | Option | What happens |
 |---|---|
+| Block order (Closest first) | Closest first goes on with the blocks around you. Farthest first starts each layer at the far end, up to about 50 blocks away, and builds back, which is usually a longer way. Both build what is in reach first |
 | Just Sprint (on) | Sprints on longer ways, and brakes before edges, jumps and the spot to build from |
 | Jump (on) | Jumps up one block, and straight over holes: 1 block at walking speed, up to 3 when sprinting. It only jumps when missing it would cost a few hearts at most. Off: only walking, swimming and bridges |
 | Support (off) | Pick a block to turn it on. Floating parts get one shared row of it, sand gets a block below it, and when there is no other way it climbs on these blocks or builds a bridge. To save blocks it may then also drop up to 6 blocks, which costs up to 1.5 hearts, but not below 7 hearts of health. You remove the supports yourself |
@@ -69,6 +72,8 @@ It swims across water. If it falls or gets pushed, it looks for a new way from t
 One switch in the menu (`B`), off until you turn it on.
 
 **In a build,** Auto and Printer then also place the blocks that they cannot face themselves, such as an upside-down piston on the ground. When the normal view already turns a block right, they click it the normal way. With the switch off, these blocks are left out and the message at the end says so.
+
+**With another easy place mod:** leave Easy place off and turn on **Place without Easy place**. AutoBuild then makes a normal right click for these blocks and leaves the turning to the other mod. It stands still, does not crouch, keeps its camera and the item in its hand, and only goes on when the server has put the block there. If nothing turns the block, it ends up facing the wrong way, and you have to break it yourself.
 
 **While no build is running,** your own clicks follow the schematic. Click where the block belongs, as you always do:
 
@@ -139,7 +144,7 @@ Both change the game's own settings only while a build runs, and put them back a
 | Missing 12 Oak Planks | Get the items. It goes on by itself |
 | ... has no block next to it to click on | Place any block next to it and press `H`, or choose a Support block |
 | ... needs a supporting block first | A torch needs a wall, a lantern needs a ceiling, sand needs a floor |
-| ... needs Easy place to face the right way | Turn on [Easy place](#easy-place) in the menu and press `H`, or give it a place to stand as in the next section |
+| ... needs Easy place to face the right way | Turn on [Easy place](#easy-place) in the menu and press `H`, or Place without Easy place if another mod turns blocks, or give it a place to stand as in the next section |
 | ... needs a place to stand from where it faces the right way | See the next section. Build a step or a platform, then press `H` |
 | ... needs a block on its east or west side to click on | A sideways log copies the face it is placed on. Put a block there first |
 | ... needs a block beside or above it, because it hangs from the top | Same for upside-down stairs, top slabs and top trapdoors |
@@ -155,7 +160,7 @@ Both change the game's own settings only while a build runs, and put them back a
 | No home brought you back | Walk back and press `H` |
 | Supports to remove: N | The mod placed them to build something that floats. Break them yourself |
 | Different in the world: N | The mod never breaks blocks. Remove them yourself |
-| The server undid the last 3 blocks | The area may be protected, or automation is blocked. If items look gone afterwards, move a stack in your inventory: the server then sends the real contents |
+| The server undid the last 3 blocks | The area may be protected, or automation is blocked. If another mod turns your blocks, raise Confirm block placed. If items look gone afterwards, move a stack in your inventory: the server then sends the real contents |
 | Turn off Easy Place in Litematica first | Litematica's own Easy Place changes what a click does |
 | This block does not fit with this click | Click another side or half of a block, or something is in the way. See [Easy place](#easy-place) |
 | The schematic has nothing to place here | Easy place refused the click. Crouch to do it anyway, or turn it off |
@@ -177,7 +182,7 @@ With [Easy place](#easy-place) on, the first three kinds below are turned from a
 
 In Auto mode it walks to such a place if there is one.
 
-Turns speed up, slow down and bend a little. For a block that has a direction, such as a piston, the camera is there at once, without any steps in between. Click spots, walking lines and pauses vary. The camera never stops at exactly 0, 90, 180 or 270 degrees, or straight up or down. Every click is still checked first, so this does not cost accuracy.
+Turns speed up, slow down and bend a little. For a block that has a direction, such as a piston, the camera is there at once, without any steps in between, unless you turn Flick off. Click spots, walking lines and pauses vary. The camera never stops at exactly 0, 90, 180 or 270 degrees, or straight up or down. Every click is still checked first, so this does not cost accuracy.
 
 ## Limits
 
@@ -197,7 +202,10 @@ Turns speed up, slow down and bend a little. For a block that has a direction, s
 
 - **Type a value:** click the number, type, press Enter. Red means it is not a number inside the limits, and then nothing changes. Hover the option to see the limits. The slider moves in bigger steps.
 - **Hidden options:** an option that belongs to a switch only shows while that switch is on.
-- **Placement stability:** a block that has a direction waits until you stood still for a whole tick, also when easy place turns it.
+- **Directional blocks** are all that have a direction: pistons, observers and stairs, but also logs and slabs. The next three options are about them, with Easy place, with another mod and without both.
+- **Placement stability:** in Auto, you stand still and do not crouch while a directional block is placed. The click waits until you stood still for a whole tick. It only crouches there when the block cannot be placed otherwise: on a chest or another block that would open, for a chest that must not join the one next to it, or when no spot works while standing.
+- **Confirm block placed (ms):** after a directional block, it waits until the server has put it there, for this long plus your ping at most, and goes on at once when it stands. If it is not there by then, it tries again. After three misses in a row, Stop on ghost blocks pauses the build. Raise the value if another mod needs longer.
+- **Flick:** the camera is at a directional block at once. Off: it turns there at the aim speed.
 - **Hold aim:** after a block with a direction, the camera stays for this long before it turns to a normal block or walks on. The game works in steps of 50 ms, so 135 ms becomes 150 ms. Off is the same as 0.
 
 ## Build

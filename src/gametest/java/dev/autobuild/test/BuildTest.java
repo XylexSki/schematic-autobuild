@@ -62,6 +62,7 @@ import net.minecraft.client.gui.screens.inventory.CrafterScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.input.MouseButtonInfo;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
@@ -88,14 +89,19 @@ import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.entity.CrafterBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
@@ -129,6 +135,14 @@ public final class BuildTest implements FabricClientGameTest {
 	private volatile float easyYaw;
 	private volatile float easyPitch;
 	private volatile double moved;
+	/** Another mod that turns pistons: this many ticks after it took a click, it clicks itself. Below 0 it is not there. */
+	private volatile int otherModTicks = -1;
+	private BlockHitResult taken;
+	private Vec3 takenFrom;
+	private int takenFor;
+	private boolean otherModClicks;
+	private volatile int clicksTaken;
+	private volatile String crouched;
 
 	@Override
 	public void runTest(ClientGameTestContext context) {
@@ -141,6 +155,8 @@ public final class BuildTest implements FabricClientGameTest {
 			player.containerMenu.sendAllDataToRemote();
 			return InteractionResult.FAIL;
 		});
+		UseBlockCallback.EVENT.register((player, level, hand, hit) -> level.isClientSide() && hand == InteractionHand.MAIN_HAND ? watchClick(player, hit) : InteractionResult.PASS);
+		ClientTickEvents.START_CLIENT_TICK.register(this::otherMod);
 		FakeMarket.register();
 		ClientSendMessageEvents.COMMAND.register(sent::add);
 		ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
@@ -191,8 +207,11 @@ public final class BuildTest implements FabricClientGameTest {
 		tests.put("easy", this::easyPlace);
 		tests.put("clicks", this::easyPlaceClicks);
 		tests.put("facing", this::buildsWithEasyPlace);
+		tests.put("other", this::anotherModTurnsBlocks);
 		tests.put("dense", this::dense);
 		tests.put("distant", this::walksToDistantBlocks);
+		tests.put("order", this::blockOrder);
+		tests.put("walks", this::walksLittle);
 		tests.put("stair", this::startsOnTheLowHalfOfAStair);
 		tests.put("parkour", this::parkour);
 		tests.put("water", this::swims);
@@ -329,6 +348,92 @@ public final class BuildTest implements FabricClientGameTest {
 	}
 
 	/** Blocks on flat ground that no own view turns right, such as upside-down pistons. Auto Build has easy place turn them. */
+	/** Easy place is off, but its blocks are clicked anyway. */
+	private void anotherModTurnsBlocks() {
+		SchematicPlacement alone = place("nobody turns", Map.of(at(1, 0, 1), "piston[facing=down]", at(3, 0, 3), "stone"), at(nextX, GROUND, 0));
+		command("give @a piston 9");
+		command("give @a stone 9");
+		context.runOnClient(mc -> AutoBuild.config().withoutEasyPlace.set(true));
+		start(alone, at(nextX + 3, GROUND, 1));
+		finish("nobody turns");
+		check(onServer(at(nextX + 1, GROUND, 1)).is(Blocks.PISTON) && onServer(at(nextX + 3, GROUND, 3)).is(Blocks.STONE), "a block is missing");
+		check(status().contains("Different in the world: 1, first: Piston"), "the piston can only be wrong: " + status());
+
+		Map<BlockPos, String> blocks = new LinkedHashMap<>();
+		String[] sides = {"down", "north", "up", "west", "down", "south", "up", "east"};
+		for (int i = 0; i < 8; i++) {
+			blocks.put(at(2 * i, 0, 0), "piston[facing=" + sides[i] + "]");
+			blocks.put(at(2 * i, 0, 2), "stone");
+		}
+		for (boolean flick : new boolean[] {true, false}) {
+			fresh();
+			clicksTaken = 0;
+			SchematicPlacement placement = place("other mod", blocks, at(nextX, GROUND, 0));
+			give(blocks);
+			context.runOnClient(mc -> {
+				AutoBuild.config().withoutEasyPlace.set(true);
+				AutoBuild.config().flick.set(flick);
+			});
+			otherModTicks = 8;
+			start(placement, at(nextX + 1, GROUND, 1));
+			finish("other mod");
+			compare(placement);
+			check(clicksTaken == 8, "the other mod got " + clicksTaken + " clicks for 8 pistons");
+			check(flick || fastest <= AutoBuild.config().aimSpeed.hi() + 1, "turned " + fastest + " degrees at once");
+		}
+
+		// Too little time for the other mod: AutoBuild takes the piston for refused.
+		fresh();
+		SchematicPlacement early = place("confirms too early", blocks, at(nextX, GROUND, 0));
+		give(blocks);
+		context.runOnClient(mc -> {
+			AutoBuild.config().withoutEasyPlace.set(true);
+			AutoBuild.config().confirmTime.set(50, 50);
+		});
+		otherModTicks = 8;
+		start(early, at(nextX + 1, GROUND, 1));
+		waitFor(() -> state() == State.PAUSED, "the build pauses");
+		check(status().contains("The server undid the last 3 blocks"), status());
+		otherModTicks = -1;
+	}
+
+	private InteractionResult watchClick(Player player, BlockHitResult hit) {
+		BlockPos pos = new BlockPlaceContext(player, InteractionHand.MAIN_HAND, player.getMainHandItem(), hit).getClickedPos();
+		Plan.Cell cell = AutoBuild.builder().plan() == null ? null : AutoBuild.builder().plan().cells.stream().filter(planned -> planned.pos.equals(pos)).findFirst().orElse(null);
+		if (AutoBuild.builder().state() != State.RUNNING || cell == null || !player.getMainHandItem().is(cell.item)) {
+			return InteractionResult.PASS;
+		}
+		BlockState clicked = player.level().getBlockState(hit.getBlockPos());
+		if (Fit.hasDirection(cell.wanted) && !(cell.wanted.getBlock() instanceof ChestBlock) && player.isShiftKeyDown() && (AutoBuild.config().easyPlace.get() || AutoBuild.config().withoutEasyPlace.get()) && AutoBuild.config().mode.get() == Config.Mode.AUTO
+			&& AutoBuild.config().stability.get() && (clicked.is(Blocks.STONE) || clicked.is(Blocks.GRASS_BLOCK))) {
+			crouched = cell.wanted + " on " + clicked;
+		}
+		if (otherModTicks < 0 || otherModClicks || !cell.wanted.is(Blocks.PISTON)) {
+			return InteractionResult.PASS;
+		}
+		clicksTaken++;
+		taken = hit;
+		takenFrom = player.getEyePosition();
+		takenFor = otherModTicks;
+		// A piston faces the player.
+		Direction look = cell.wanted.getValue(BlockStateProperties.FACING).getOpposite();
+		((LocalPlayer) player).connection.send(new ServerboundMovePlayerPacket.Rot(look.getAxis().isVertical() ? 5 : look.toYRot() + 5, look.getStepY() * -80, true, false));
+		return InteractionResult.FAIL;
+	}
+
+	/** Its click fails when the player moved, crouched, turned or took another item. */
+	private void otherMod(Minecraft mc) {
+		if (taken == null || --takenFor > 0) {
+			return;
+		}
+		if (mc.player != null && mc.player.getEyePosition().equals(takenFrom) && mc.player.getMainHandItem().is(Items.PISTON)) {
+			otherModClicks = true;
+			mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, taken);
+			otherModClicks = false;
+		}
+		taken = null;
+	}
+
 	private void buildsWithEasyPlace() {
 		SchematicPlacement placement = place("switched off", Map.of(at(1, 0, 1), "piston[facing=down]", at(5, 0, 5), "stone"), at(nextX, GROUND, 0));
 		command("give @a piston 9");
@@ -859,6 +964,11 @@ public final class BuildTest implements FabricClientGameTest {
 
 	private void click(String name) {
 		context.runOnClient(mc -> {
+			AbstractScrollArea rows = (AbstractScrollArea) mc.screen.children().getFirst();
+			rows.setScrollAmount(rows.scrollAmount() + widget(name).getY() - rows.getY() - rows.getHeight() / 2.0);
+		});
+		context.waitTicks(2);
+		context.runOnClient(mc -> {
 			AbstractWidget widget = widget(name);
 			MouseButtonEvent event = new MouseButtonEvent(widget.getX() + widget.getWidth() / 2.0, widget.getY() + widget.getHeight() / 2.0, new MouseButtonInfo(0, 0));
 			check(mc.screen.mouseClicked(event, false), "nothing to click at " + name);
@@ -1154,10 +1264,13 @@ public final class BuildTest implements FabricClientGameTest {
 
 	/** With the slowest camera, it still looks at each turned block at once. For others it turns slowly. */
 	private void flicksToTurnedBlocks() {
-		for (String block : List.of("piston", "stone")) {
+		for (String name : List.of("piston", "stone", "piston without flick")) {
+			String block = name.split(" ")[0];
+			boolean flicks = name.equals("piston");
 			fresh();
 			context.runOnClient(mc -> {
 				AutoBuild.config().easyPlace.set(true);
+				AutoBuild.config().flick.set(!name.endsWith("without flick"));
 				AutoBuild.config().aimSpeed.set(4, 4);
 			});
 			String[] sides = {"down", "north", "up", "west", "down", "south", "up", "east"};
@@ -1167,7 +1280,7 @@ public final class BuildTest implements FabricClientGameTest {
 					blocks.put(at(i % 3 * 2, 0, i / 3 * 2), block.equals("stone") ? block : block + "[facing=" + sides[i > 4 ? i - 1 : i] + "]");
 				}
 			}
-			SchematicPlacement placement = place("flick " + block, blocks, at(nextX, GROUND, 0));
+			SchematicPlacement placement = place("flick " + name, blocks, at(nextX, GROUND, 0));
 			give(blocks);
 			start(placement, at(nextX + 2, GROUND, 2));
 			int ticks = 0;
@@ -1179,10 +1292,10 @@ public final class BuildTest implements FabricClientGameTest {
 				ticks++;
 			}
 			compare(placement);
-			System.out.println("CHECKED flick: 8 " + block + " in " + ticks + " ticks, " + (moves - before) + " of them with a turn, fastest " + fastest
+			System.out.println("CHECKED flick: 8 " + name + " in " + ticks + " ticks, " + (moves - before) + " of them with a turn, fastest " + fastest
 				+ " degrees in a tick, no outline in " + blank);
 			check(blank == 0, "the outline blinks: " + blank + " ticks without it");
-			check(block.equals("stone") ? fastest <= 5 : moves - before <= 8 && ticks < 8 * 16, block + " took " + ticks + " ticks, fastest turn " + fastest);
+			check(flicks ? moves - before <= 8 && ticks < 8 * 16 : fastest <= 5, name + " took " + ticks + " ticks, fastest turn " + fastest);
 		}
 	}
 
@@ -1858,6 +1971,50 @@ public final class BuildTest implements FabricClientGameTest {
 		compare(placement);
 	}
 
+	private void blockOrder() {
+		Map<BlockPos, String> row = new LinkedHashMap<>();
+		for (int x = 0; x < 24; x++) {
+			row.put(at(x, 0, 0), "stone");
+		}
+		row.put(at(0, 0, 2), "air");
+		for (Config.Order order : Config.Order.values()) {
+			fresh();
+			context.runOnClient(mc -> AutoBuild.config().blockOrder.set(order));
+			SchematicPlacement placement = place(order.toString(), row, at(nextX, GROUND, 0));
+			give(row);
+			start(placement, at(nextX + 1, GROUND, 1));
+			waitFor(() -> onServer(at(nextX + 23, GROUND, 0)).is(Blocks.STONE), "far end");
+			check(onServer(at(nextX + 12, GROUND, 0)).is(Blocks.STONE) == (order == Config.Order.CLOSEST), order + " came to the far end with " + blocks() + " blocks");
+			finish(order.toString());
+			compare(placement);
+		}
+	}
+
+	/** 1.11.1 needed more than twice as many walks, because it stopped as soon as the closest block was in reach. */
+	private void walksLittle() {
+		Map<BlockPos, String> floor = new LinkedHashMap<>();
+		for (int x = 0; x < 14; x++) {
+			for (int z = 0; z < 14; z++) {
+				floor.put(at(x, 0, z), "stone");
+			}
+		}
+		SchematicPlacement placement = place("walks", floor, at(nextX, GROUND, 0));
+		give(floor);
+		start(placement, at(nextX + 1, GROUND, 1));
+		int walks = 0;
+		boolean walked = false;
+		for (int i = 0; i < 4000 && state() == State.RUNNING; i++) {
+			boolean walking = status().startsWith("Walking");
+			walks += walking && !walked ? 1 : 0;
+			walked = walking;
+			context.waitTick();
+		}
+		finish("walks");
+		compare(placement);
+		System.out.println("WALKS " + walks);
+		check(walks <= 16, walks + " walks for a floor of 14 by 14");
+	}
+
 	/** There is no room for the body in the middle of that block, at that height. */
 	private void startsOnTheLowHalfOfAStair() {
 		Map<BlockPos, String> blocks = Map.of(at(0, 0, 0), "stone", at(9, 0, 9), "stone");
@@ -2195,7 +2352,7 @@ public final class BuildTest implements FabricClientGameTest {
 			fastest = Math.max(fastest, step);
 			// Blocks with a direction get the camera at once.
 			Plan plan = AutoBuild.builder().plan();
-			boolean flicks = plan != null && plan.cells.stream().anyMatch(cell -> Fit.hasDirection(cell.wanted));
+			boolean flicks = AutoBuild.config().flick.get() && plan != null && plan.cells.stream().anyMatch(cell -> Fit.hasDirection(cell.wanted));
 			if (onAxis || !flicks && step > AutoBuild.config().aimSpeed.hi() + 1) {
 				badCamera = "yaw went from " + lastYaw + " to " + yaw;
 			}
@@ -2243,6 +2400,8 @@ public final class BuildTest implements FabricClientGameTest {
 	private void fresh() {
 		nextX += 48;
 		fastest = 0;
+		crouched = null;
+		otherModTicks = -1;
 		FakeMarket.reset();
 		sent.clear();
 		chat.clear();
@@ -2371,6 +2530,7 @@ public final class BuildTest implements FabricClientGameTest {
 			screenshot("bad-" + placement.getName());
 		}
 		check(bad.isEmpty(), placement.getName() + ": " + String.join("\n", bad));
+		check(crouched == null, "crouched for " + crouched);
 		System.out.println("CHECKED " + placement.getName() + ": " + cells.size() + " blocks right on the server, client says: " + status());
 	}
 

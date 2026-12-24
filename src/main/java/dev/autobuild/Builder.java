@@ -56,7 +56,7 @@ public final class Builder {
 		OFF, RUNNING, PAUSED
 	}
 
-	private record Placed(Cell cell, BlockState before, int due) {
+	private record Placed(Cell cell, BlockState before, int due, boolean facing) {
 	}
 
 	/** What the server knows about the player. */
@@ -142,6 +142,8 @@ public final class Builder {
 	private int breakUntil;
 	private int nextBreak;
 	private final List<Placed> placed = new ArrayList<>();
+	/** The server has handled all clicks up to this one. */
+	private int answered;
 	private final Deque<Integer> recent = new ArrayDeque<>();
 	private int blocks;
 	private int blocksAtRetry;
@@ -201,6 +203,7 @@ public final class Builder {
 		retryAt = 0;
 		marksUntil = 0;
 		recent.clear();
+		answered = 0;
 		eatAt = 0;
 		newsUntil = 0;
 		supplier.reset();
@@ -417,6 +420,7 @@ public final class Builder {
 
 	/** The server has handled the player's clicks up to this number. */
 	public void answered(int sequence) {
+		answered = sequence;
 		easyPlace.answered(sequence);
 	}
 
@@ -732,7 +736,8 @@ public final class Builder {
 		Sample now = player.onGround() ? new Sample(player.position(), player.getEyeY(), player.getLastSentInput().shift()) : null;
 		boolean still = now != null && now.equals(steady);
 		steady = now;
-		if (easyPlace.isBusy()) {
+		if (easyPlace.isBusy() || placed.stream().anyMatch(Placed::facing)) {
+			// Any step, turn or other item now could spoil the block, also for another mod that places it some ticks after the click.
 			return;
 		}
 		if (stock.tick()) {
@@ -1012,7 +1017,9 @@ public final class Builder {
 		if (!exact && tick < viewUntil) {
 			return;
 		}
-		int holdTicks = exact ? FACING_TICKS : 0;
+		boolean other = click.turned() && !config.easyPlace.get();
+		// The camera has to rest for another mod, or its last bit of turning would tell the server a new view.
+		int holdTicks = exact ? FACING_TICKS : other ? 1 : 0;
 		boolean steady = still || !facing || !config.stability.get() || !walks(player);
 		if (click.jump() != null) {
 			jump(player, cell, click, facing, holdTicks, steady);
@@ -1027,28 +1034,28 @@ public final class Builder {
 			drop(0);
 			return;
 		}
-		if (aim.at(player, click, facing, holdTicks) && steady && tick >= clickAt) {
-			if (click.turned()) {
+		if (aim.at(player, click, facing && config.flick.get(), holdTicks) && steady && tick >= clickAt) {
+			if (click.turned() && !other) {
 				BlockState before = level.getBlockState(cell.pos);
 				turned = job;
 				easyPlace.place(player, cell, click, () -> clicked(player, cell, before, false));
 			} else {
-				click(player, cell, click.sneak());
+				click(player, cell, click);
 			}
 		}
 	}
 
-	private static boolean isFacing(Cell cell) {
+	static boolean isFacing(Cell cell) {
 		return cell.status != Status.CLICK && Fit.hasDirection(cell.wanted);
 	}
 
 	/** Builds below the player's own feet, to get higher together with the wall. */
 	private void jump(LocalPlayer player, Cell cell, Click click, boolean facing, int holdTicks, boolean steady) {
-		aim.look(player, Clicks.yaw(click.jump()), Clicks.pitch(click.jump()), facing);
+		aim.look(player, Clicks.yaw(click.jump()), Clicks.pitch(click.jump()), facing && config.flick.get());
 		boolean ready = aim.left(player) < 1 && aim.held() >= holdTicks && tick >= clickAt && player.getLastSentInput().shift() == click.sneak();
 		keys.walk(false, ready && steady && player.onGround(), click.sneak());
 		if (ready && player.getY() >= cell.pos.getY() + 1) {
-			click(player, cell, click.sneak());
+			click(player, cell, click);
 		}
 	}
 
@@ -1070,9 +1077,9 @@ public final class Builder {
 		targets.reset();
 	}
 
-	private void click(LocalPlayer player, Cell cell, boolean sneak) {
+	private void click(LocalPlayer player, Cell cell, Click click) {
 		BlockState before = level.getBlockState(cell.pos);
-		if (!Clicks.click(player, cell, sneak)) {
+		if (!Clicks.click(player, cell, click.sneak(), click.turned())) {
 			// At a flat angle the last degrees count, so only a finished turn is a miss. Plans this block again.
 			if (aim.left(player) < 1) {
 				miss();
@@ -1085,8 +1092,8 @@ public final class Builder {
 	/** The click is on its way. With facing, the camera turned the block. */
 	private void clicked(LocalPlayer player, Cell cell, BlockState before, boolean facing) {
 		PlayerInfo info = player.connection.getPlayerInfo(player.getUUID());
-		int due = tick + SETTLE_TICKS + Math.min(40, info == null ? 0 : ticks(info.getLatency()));
-		placed.add(new Placed(cell, before, due));
+		int due = tick + (isFacing(cell) ? ticks(config.confirmTime.lo()) : SETTLE_TICKS) + Math.min(40, info == null ? 0 : ticks(info.getLatency()));
+		placed.add(new Placed(cell, before, due, isFacing(cell)));
 		clickAt = tick + (int) Math.round(config.placeDelay.sample(random));
 		if (config.holdAim.get() && facing) {
 			viewUntil = tick + ticks(config.holdAimTime.lo());
@@ -1094,10 +1101,18 @@ public final class Builder {
 		drop(due - tick + 1);
 	}
 
-	/** After the server had time to answer, checks what is really there. */
+	/** The game shows a block before the server has answered the click. The editor of a placed sign has to be closed first, which isWaiting does. */
+	private boolean stands(Placed last) {
+		return mc.screen == null && level.getBlockState(last.cell.pos) != last.before && answered >= level.getBlockStatePredictionHandler().currentSequence();
+	}
+
+	/** After the server had time to answer, checks what is really there. A directional block holds up the build, so that one is done as soon as it stands. */
 	private void confirm() {
-		while (!placed.isEmpty() && placed.getFirst().due <= tick) {
-			Placed last = placed.removeFirst();
+		for (Placed last : List.copyOf(placed)) {
+			if (last.due > tick && !(last.facing && stands(last))) {
+				continue;
+			}
+			placed.remove(last);
 			Cell cell = last.cell;
 			int tries = cell.tries;
 			plan.refresh(cell);

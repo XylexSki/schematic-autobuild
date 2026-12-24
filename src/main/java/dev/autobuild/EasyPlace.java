@@ -300,7 +300,7 @@ final class EasyPlace {
 
 	/** Finds a spot to click on, to set a block that stands. */
 	private boolean aim(LocalPlayer player, Job job) {
-		Click click = Clicks.find(player, job.cell, player.position(), player.getMainHandItem(), false, false);
+		Click click = Clicks.find(player, job.cell, player.position(), player.getMainHandItem(), false, false, false);
 		if (click == null) {
 			hint("Click this block yourself to set it");
 			return false;

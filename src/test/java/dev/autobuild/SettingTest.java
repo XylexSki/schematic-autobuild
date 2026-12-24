@@ -106,6 +106,8 @@ class SettingTest {
 		List<Setting> hidden = List.of(config.holdAimTime, config.smartInventory, config.sell, config.useOrders, config.orderWait, config.priceLimit, config.buyLimit, config.blockFamily, config.useHome,
 			config.homeSlot, config.useBackup, config.backupSlot, config.layerFailsafe, config.layerFall, config.commandDelay);
 		assertEquals(hidden, config.all.stream().filter(setting -> !config.isShown(setting)).toList());
+		config.easyPlace.set(true);
+		assertFalse(config.isShown(config.withoutEasyPlace));
 		config.breaks.set(false);
 		config.ghostStop.set(false);
 		assertFalse(config.isShown(config.blockCount) || config.isShown(config.breakMinutes) || config.isShown(config.ghostCount));

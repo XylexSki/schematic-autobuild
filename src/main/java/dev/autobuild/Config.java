@@ -39,6 +39,21 @@ public final class Config {
 		}
 	}
 
+	public enum Order {
+		CLOSEST("Closest first"), FARTHEST("Farthest first");
+
+		private final String text;
+
+		Order(String text) {
+			this.text = text;
+		}
+
+		@Override
+		public String toString() {
+			return text;
+		}
+	}
+
 	public enum Food {
 		OFF("Off", null), STEAK("Steak", Items.COOKED_BEEF), GOLDEN_CARROT("Golden carrots", Items.GOLDEN_CARROT);
 
@@ -79,11 +94,18 @@ public final class Config {
 		"Turns pistons, observers and other blocks the right way, wherever you look. Auto Build uses it for blocks that it cannot face itself. While no build is"
 			+ " running, your own clicks also take the right item and refuse blocks that do not belong there. For a turned block the player stands still for a moment,"
 			+ " and the server is told another view than your camera's. An anti-cheat may notice that.");
+	public final Bool withoutEasyPlace = new Bool("placeWithoutEasyPlace", "Place without Easy place", false,
+		"While Easy place is off, also click directional blocks that need it, because another mod turns them. Without such a mod they end up facing the wrong way,"
+			+ " and you have to break them yourself.");
 	public final Bool teamwork = new Bool("teamwork", "Teamwork", false,
 		"Split each layer like a pizza between you and the players close to the build. You do your slice first, then help with the rest."
 			+ " Each player gets a color, which marks their blocks and their next block. The status lines show whose color it is.");
+	public final Choice<Order> blockOrder = new Choice<>("blockOrder", "Block order", Order.CLOSEST,
+		"Where Auto walks next. Closest first goes on with the blocks around you. Farthest first starts each layer at the far end and builds back, which is usually"
+			+ " a longer way. Both first build what is in reach.");
 	public final Bool alwaysShift = new Bool("alwaysShift", "Always shift", true,
-		"Crouch for every placement. When off, it only crouches to click on chests, doors and other blocks that would open.");
+		"Crouch for every placement, except for directional blocks with Placement stability. When off, it only crouches to click on chests, doors and other blocks"
+			+ " that would open.");
 	public final Bool holdAim = new Bool("holdAim", "Hold aim", false,
 		"Keep looking the same way for a moment after placing a block that has a direction.");
 	// Not "holdAimMs": older files have that one, with another meaning and another default.
@@ -91,7 +113,11 @@ public final class Config {
 		"Hold the raised facing view for this long after placing a facing block before exiting to a normal block. Default 200 ms."
 			+ " Set to 0 to exit as soon as the raised return is recorded.");
 	public final Bool stability = new Bool("placementStability", "Placement stability", true,
-		"Require two matching completed grounded input, position, eye and sneak samples before Auto directional placement, also with Easy place.");
+		"While Auto places a directional block, stand still and do not crouch. The click waits until you stood still for a whole tick. It only crouches there when"
+			+ " the block cannot be placed otherwise, for example on a chest, which would open.");
+	public final Num confirmTime = Num.one("confirmPlacedMs", "Confirm block placed (ms)", 500, 50, 5000, 50,
+		"After a directional block, wait until the server has put it there, for this long plus your ping at most. If it is not there by then, it tries again."
+			+ " Raise it when another mod needs longer to turn blocks.");
 	public final Num placeDelay = Num.range("placeDelayTicks", "Place delay (ticks)", 4, 8, 1, 40, 1,
 		"Wait between placements. A new value is picked from this range each time. 20 ticks are 1 second.");
 	public final Bool breaks = new Bool("takeBreaks", "Take breaks", true,
@@ -105,7 +131,9 @@ public final class Config {
 	public final Num ghostCount = Num.one("ghostBlockCount", "Ghost block count", 3, 1, 20, 1,
 		"How many undone blocks in a row pause the build.");
 	public final Num aimSpeed = Num.range("aimSpeed", "Aim speed (degrees/tick)", 12, 24, 2, 90, 1,
-		"How fast the camera turns. For blocks that have a direction, such as pistons, it is there at once.");
+		"How fast the camera turns. With Flick, it does not count for directional blocks.");
+	public final Bool flick = new Bool("flick", "Flick", true,
+		"For directional blocks, such as pistons, the camera is there at once. When off, it turns to them at the aim speed, like to any other block.");
 	public final Bool varyAim = new Bool("varyAimSpeed", "Vary aim speed", true,
 		"Turn slowly at the start and end of each turn and faster in the middle.");
 	public final Bool smoothCamera = new Bool("interpolationCamera", "Interpolation camera", true,
@@ -184,8 +212,8 @@ public final class Config {
 	public final Num commandDelay = Num.range("commandDelaySeconds", "Command delay (s)", 1, 2, 0.5, 5, 0.1,
 		"Time to type a whole command.");
 
-	public final List<Setting> all = List.of(mode, easyPlace, teamwork, alwaysShift, holdAim, holdAimTime, stability, placeDelay, breaks,
-		blockCount, breakMinutes, ghostStop, ghostCount, aimSpeed, varyAim, smoothCamera, showNext, background, afk, afkFps, planTime, inputStop, openWait,
+	public final List<Setting> all = List.of(mode, easyPlace, withoutEasyPlace, teamwork, blockOrder, alwaysShift, holdAim, holdAimTime, stability, confirmTime, placeDelay, breaks,
+		blockCount, breakMinutes, ghostStop, ghostCount, aimSpeed, flick, varyAim, smoothCamera, showNext, background, afk, afkFps, planTime, inputStop, openWait,
 		inventorySpeed, clickSwaps, hotbarDelay, speedPotion, sprint, jump, eagleLead, offhandTotem, autoEat, supplies, smartInventory, sell, useOrders,
 		orderWait, priceLimit, buyLimit, blockFamily, useHome, homeSlot, useBackup, backupSlot, layerFailsafe, layerFall, support, webhook, debug,
 		commandDelay);
@@ -207,7 +235,9 @@ public final class Config {
 		boolean server = anySupplies && supplies.get() != Supplies.GIVE;
 		boolean auction = server || !anySupplies && autoEat.get() != Food.OFF;
 		boolean homes = anySupplies && useHome.get();
-		if (setting == holdAimTime) {
+		if (setting == withoutEasyPlace) {
+			return !easyPlace.get();
+		} else if (setting == holdAimTime) {
 			return holdAim.get();
 		} else if (setting == blockCount || setting == breakMinutes) {
 			return breaks.get();

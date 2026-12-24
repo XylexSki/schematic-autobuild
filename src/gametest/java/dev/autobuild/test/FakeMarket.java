@@ -44,8 +44,8 @@ final class FakeMarket {
 	static final List<ItemStack> ORDERED = new ArrayList<>();
 	static final Map<String, Vec3> HOMES = new HashMap<>();
 	static volatile boolean mainHomeWorks = true;
-	/** Shown on the confirm page instead of the listed price. */
-	static volatile String confirmPrice;
+	/** Shown on the confirm page instead of the listed item. */
+	static volatile ItemStack confirmShows;
 	static volatile boolean delivers = true;
 	static volatile After after = After.LIST;
 	/** After the first purchase, this many clicks on a listing do nothing, because somebody else was faster. */
@@ -70,7 +70,7 @@ final class FakeMarket {
 		ORDERED.clear();
 		HOMES.clear();
 		mainHomeWorks = true;
-		confirmPrice = null;
+		confirmShows = null;
 		delivers = true;
 		after = After.LIST;
 		taken = 0;
@@ -167,7 +167,7 @@ final class FakeMarket {
 					return;
 				}
 				Map<Integer, ItemStack> confirm = Map.of(11, named(Items.RED_STAINED_GLASS_PANE, "CANCEL"), 13,
-					confirmPrice == null ? listing : stack(listing.getItem(), listing.getCount(), confirmPrice), 15, named(Items.LIME_STAINED_GLASS_PANE, "CONFIRM"));
+					confirmShows == null ? listing : confirmShows, 15, named(Items.LIME_STAINED_GLASS_PANE, "CONFIRM"));
 				open(p, "Confirm Purchase", 3, confirm, (buyer, button, t) -> {
 					if (button == 15) {
 						LOG.add("confirm");

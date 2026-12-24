@@ -325,9 +325,9 @@ public final class Plan {
 		}
 	}
 
-	/** How many of this item the build may still need, or everything while a part of it is not loaded. */
+	/** How many of this item the build may still need, or everything while a part of it is not loaded or has another block in its place. */
 	public int stillNeeded(Item item) {
-		return cells.stream().anyMatch(cell -> cell.status == null && cell.item == item) ? Integer.MAX_VALUE : needed.getInt(item);
+		return cells.stream().anyMatch(cell -> (cell.status == null || cell.status == Status.WRONG) && cell.item == item) ? Integer.MAX_VALUE : needed.getInt(item);
 	}
 
 	// ---- supports ----

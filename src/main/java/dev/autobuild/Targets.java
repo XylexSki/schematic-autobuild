@@ -4,11 +4,13 @@ import dev.autobuild.Clicks.Click;
 import dev.autobuild.PathSearch.Move;
 import dev.autobuild.Plan.Cell;
 import dev.autobuild.Plan.Layer;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.Iterator;
 import java.util.List;
 import java.util.function.Predicate;
+import java.util.function.ToDoubleFunction;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 import net.minecraft.client.player.LocalPlayer;
@@ -43,6 +45,8 @@ final class Targets {
 	private static final float HEALTHY = 14;
 	/** Path costs: close by, then without a drop the player cannot jump back up, then everything. */
 	private static final double[] RANGES = {8, PathSearch.NO_WAY_BACK, Double.MAX_VALUE};
+	/** shortcut: after this many searches without a way, the rest of the far blocks count as blocked until something new is built. */
+	private static final int FAR_TRIES = 5;
 
 	private final Config config;
 	private final Plan plan;
@@ -54,6 +58,11 @@ final class Targets {
 	private PathSearch search;
 	private int range;
 	private Iterator<Cell> far;
+	/** Blocks that are farther away than the search got. */
+	private final List<Cell> beyond = new ArrayList<>();
+	/** The one of them that the search goes towards, or null. */
+	private Cell goal;
+	private int farTries;
 	private Cell farCell;
 	private Iterator<Stand> stands;
 	private int standsToSkip;
@@ -111,6 +120,9 @@ final class Targets {
 			ground = new WorldGround(player);
 			search = newSearch(player);
 			range = 0;
+			beyond.clear();
+			goal = null;
+			farTries = 0;
 			listFar(player, layer);
 		}
 		while (search.work(deadline, RANGES[range]) && System.nanoTime() < deadline) {
@@ -118,6 +130,14 @@ final class Targets {
 				if (!far.hasNext() && range < RANGES.length - 1) {
 					range++;
 					listFar(player, layer);
+					continue;
+				}
+				if (!far.hasNext() && !beyond.isEmpty()) {
+					goal = beyond.getFirst();
+					farTries++;
+					search = newSearch(player).towards(goal.pos, null);
+					far = List.copyOf(beyond).iterator();
+					beyond.clear();
 					continue;
 				}
 				if (!far.hasNext()) {
@@ -134,6 +154,11 @@ final class Targets {
 				standsToSkip = cell.tries;
 			}
 			if (!stands.hasNext() && (onTop || range < RANGES.length - 1)) {
+				farCell = null;
+				continue;
+			}
+			if (!stands.hasNext() && farTries < FAR_TRIES && (goal == null ? isBeyond(player, farCell) : farCell != goal)) {
+				beyond.add(farCell);
 				farCell = null;
 				continue;
 			}
@@ -157,17 +182,24 @@ final class Targets {
 		return null;
 	}
 
+	private boolean isBeyond(LocalPlayer player, Cell cell) {
+		return !Clicks.isFloating(player.level(), cell.pos) && Math.sqrt(cell.pos.distToCenterSqr(player.position())) + REACH + 1 > search.reached();
+	}
+
 	private PathSearch newSearch(LocalPlayer player) {
-		return new PathSearch(ground, standsOn(player), player.getY(), config.jump.get(), Walker.canSprint(player),
+		BlockPos start = standsOn(player);
+		double floor = ground.floor(start.getX(), start.getY(), start.getZ());
+		return new PathSearch(ground, start, Double.isNaN(floor) ? player.getY() : floor, config.jump.get(), Walker.canSprint(player),
 			config.support.get() == Blocks.AIR || player.getHealth() < HEALTHY ? PathSearch.DROP : DEEP_DROP);
 	}
 
-	/** A player who crouches over an edge is above the next block already, but stands on this one. */
+	/** A player who crouches over an edge is above the next block already, but stands on this one. From the low half of a stair the way starts on its top. */
 	private BlockPos standsOn(LocalPlayer player) {
 		BlockPos feet = player.blockPosition();
-		return BlockPos.betweenClosedStream(feet.offset(-1, 0, -1), feet.offset(1, 0, 1)).map(BlockPos::immutable)
-			.filter(pos -> Math.abs(ground.floor(pos.getX(), pos.getY(), pos.getZ()) - player.getY()) < 0.1 && player.getBoundingBox().intersects(new AABB(pos)))
-			.min(Comparator.comparingDouble(pos -> pos.distToCenterSqr(player.getX(), pos.getY() + 0.5, player.getZ()))).orElse(feet);
+		ToDoubleFunction<BlockPos> rise = pos -> Math.abs(ground.floor(pos.getX(), pos.getY(), pos.getZ()) - player.getY());
+		return BlockPos.betweenClosedStream(feet.offset(-1, 0, -1), feet.offset(1, 1, 1)).map(BlockPos::immutable)
+			.filter(pos -> rise.applyAsDouble(pos) <= PathSearch.STEP && player.getBoundingBox().intersects(new AABB(pos)))
+			.min(Comparator.comparing((BlockPos pos) -> rise.applyAsDouble(pos) >= 0.1).thenComparingDouble(pos -> pos.distToCenterSqr(player.getX(), pos.getY() + 0.5, player.getZ()))).orElse(feet);
 	}
 
 	private void listFar(LocalPlayer player, Layer layer) {

@@ -152,7 +152,6 @@ public final class Builder {
 	/** The last tick with solid ground below the feet, or null. */
 	private Sample steady;
 	private boolean capped;
-	private boolean inBackground;
 	/** The layer that is being built, for the layer failsafe. */
 	private Layer working;
 
@@ -435,7 +434,6 @@ public final class Builder {
 	public void tick() {
 		tick++;
 		saveFrames();
-		runInBackground();
 		if (mc.isPaused()) {
 			return;
 		}
@@ -553,16 +551,9 @@ public final class Builder {
 		capped = away;
 	}
 
-	/** Background: the game would open its pause menu when the window loses the focus, and that would stop the build. */
-	private void runInBackground() {
-		boolean wanted = state == State.RUNNING && config.background.get();
-		if (wanted && mc.options.pauseOnLostFocus) {
-			mc.options.pauseOnLostFocus = false;
-			inBackground = true;
-		} else if (!wanted && inBackground) {
-			mc.options.pauseOnLostFocus = true;
-			inBackground = false;
-		}
+	/** Whether the build goes on without the pause menu when the window loses the focus. */
+	public boolean runsInBackground() {
+		return state == State.RUNNING && config.background.get();
 	}
 
 	private void run(LocalPlayer player) {

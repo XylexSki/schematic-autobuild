@@ -110,6 +110,8 @@ final class Supplier {
 	/** This server asks to confirm every purchase. */
 	private boolean asks;
 	private String problem = "";
+	/** What went wrong and was said already, with the item it was last about. */
+	private final Map<String, Item> told = new HashMap<>();
 	private int now;
 	private int lateUntil;
 	/** Items with something to collect. Null until the list was read once. */
@@ -143,6 +145,7 @@ final class Supplier {
 		never.clear();
 		sellAgain = 0;
 		problem = "";
+		told.clear();
 		// The player may have closed one, and the page behind it is about to open.
 		lateUntil = now + LATE_TICKS;
 	}
@@ -288,17 +291,27 @@ final class Supplier {
 
 	private void failWith(String text) {
 		AutoBuild.debug("No {}: {}", item, text);
-		if (!problem.equals(text)) {
-			problem = text;
-			tell.accept(text, true);
-		}
+		problem = text;
+		complain(text);
 		notBefore.put(item, now + RETRY_TICKS);
 		finish();
 	}
 
-	private void done(String message) {
+	/** Says it once until it gets this item. Two missing items would take turns with their messages all night. */
+	private void complain(String text) {
+		if (told.put(text, item) == null) {
+			tell.accept(text, true);
+		}
+	}
+
+	private void got(String message) {
 		problem = "";
+		told.values().removeIf(item::equals);
 		tell.accept(message, false);
+	}
+
+	private void done(String message) {
+		got(message);
 		finish();
 	}
 
@@ -374,7 +387,7 @@ final class Supplier {
 		ChestMenu menu = open(title -> title.contains("sell"));
 		if (menu == null) {
 			if (waited > ANSWER_TICKS) {
-				tell.accept("/sell opened no menu", true);
+				complain("/sell opened no menu");
 				closeThen(Phase.SELL);
 			}
 			return;
@@ -382,7 +395,7 @@ final class Supplier {
 		int button = find(menu, size(menu), stack -> stack.is(Items.LIME_STAINED_GLASS_PANE) || stack.is(Items.GREEN_STAINED_GLASS_PANE));
 		if (button < 0) {
 			if (menuTicks > menuWait + FILL_TICKS) {
-				tell.accept("The /sell menu has no green glass pane", true);
+				complain("The /sell menu has no green glass pane");
 				closeThen(Phase.SELL);
 			}
 			return;
@@ -581,8 +594,7 @@ final class Supplier {
 			if (bought != item) {
 				swap.swap(item, bought, offer.count());
 			}
-			problem = "";
-			tell.accept("Bought " + offer.count() + " " + name(bought) + " for " + Market.show(offer.price()), false);
+			got("Bought " + offer.count() + " " + name(bought) + " for " + Market.show(offer.price()));
 			go(Phase.BACK);
 			return;
 		}
@@ -605,16 +617,19 @@ final class Supplier {
 		if (menu == null || menu.containerId == listingId) {
 			return;
 		}
-		for (int slot = 0; slot < size(menu); slot++) {
-			ItemStack stack = menu.getSlot(slot).getItem();
-			if (stack.is(bought) && Market.price(lore(stack)).orElse(0) > offer.price()) {
-				fail("the price went up");
-				return;
-			}
-		}
 		int button = find(menu, size(menu), stack -> CONFIRM.matcher(plain(stack.getHoverName().getString())).find());
 		if (button < 0) {
 			button = find(menu, size(menu), stack -> stack.is(Items.LIME_STAINED_GLASS_PANE));
+		}
+		for (int slot = 0; slot < size(menu); slot++) {
+			ItemStack stack = menu.getSlot(slot).getItem();
+			OptionalDouble price = Market.price(lore(stack));
+			// The list can change just before the click, and then something else is for sale here.
+			boolean other = !stack.is(bought) && slot != button;
+			if (price.isPresent() && (other || price.getAsDouble() > offer.price())) {
+				fail(other ? "the confirm page shows another item" : "the price went up");
+				return;
+			}
 		}
 		if (button >= 0) {
 			click(player, menu, button, ClickType.PICKUP);

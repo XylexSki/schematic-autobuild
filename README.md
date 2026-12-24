@@ -14,7 +14,7 @@ You need Java 21 and these mods for 1.21.11 in your `mods` folder:
 | Fabric API | 0.141.7+1.21.11 | Keys, HUD, tick events |
 | Litematica | 0.26.17 | Loads schematics and shows them in the world |
 | MaLiLib | 0.27.21 | Litematica needs it |
-| `autobuild-1.11.0.jar` | | This mod |
+| `autobuild-1.11.1.jar` | | This mod |
 
 The server needs nothing.
 
@@ -103,7 +103,7 @@ All of this is **off** until you turn it on in the menu (`B`), because it spends
 | In single player | There is no `/ah`, `/order`, `/sell` or `/home`, so it uses `/give` and `/tp`, whatever you picked. The world needs cheats turned on |
 | How much it gets | Only what the unfinished blocks near you on the current layer need, up to about 10 blocks farther away than the nearest one, in whole stacks. It goes shopping as soon as it has nothing left for the blocks around you. Nothing is bought for the other end of the layer or for the next layers before it gets there |
 | Smart inventory (on) | Once it is shopping, it goes on until everything for the blocks around you is there or the inventory is full. The auction house stays open for that: it buys again from the same list, and types `/ah` again only for another item, when the list has nothing more that fits, or when the server closed it. With Use /sell it also makes the room for that first |
-| Use /sell (off) | When the inventory needs space: opens `/sell`, puts in every stack that the build does not need, such as empty buckets, and presses the lime or green glass pane, in whatever slot it is. **This cannot be undone.** It keeps tools, armor, food, potions, pearls, totems, shulker boxes, valuables, rare, named and enchanted items, everything the build still needs, and the support block |
+| Use /sell (off) | When the inventory needs space: opens `/sell`, puts in every stack that the build does not need, such as empty buckets, and presses the lime or green glass pane, in whatever slot it is. **This cannot be undone.** It keeps tools, armor, food, potions, pearls, totems, shulker boxes, valuables, rare, named and enchanted items, everything the build still needs (also for spots that have a wrong block now), and the support block |
 | Price limit, Buy limit | A listing is skipped when it costs more per item than the cheapest one on the page times the price limit, or more than the buy limit in total. When it buys again from the same list, the cheapest one of the first look still counts |
 | Block family | If gray concrete is above the buy limit, it buys the first colour from `/ah concrete` that fits the limits. The build then differs from the schematic |
 | Use home, Use backup home | On each layer: `/delhome N` and `/sethome N`. **This replaces the homes with these numbers.** Give commands uses `/tp` instead |
@@ -113,7 +113,7 @@ All of this is **off** until you turn it on in the menu (`B`), because it spends
 
 **Names:** `/ah` always gets the game's own English item names. Resource packs with colored or changed names and other languages make no difference.
 
-**Prices** are read from the listing's lore: one line that is only a price, like `$ 31.2K` (K, M, B and T work). A listing without exactly one such line is never bought. The price is for the whole stack. If a confirm page shows a higher price, it stops. If a bought item does not arrive in 10 seconds, it does not buy that item again until you pause and resume. If no confirm page opens on a server that had one before, somebody else was faster: nothing was paid, and it searches again.
+**Prices** are read from the listing's lore: one line that is only a price, like `$ 31.2K` (K, M, B and T work). A listing without exactly one such line is never bought. The price is for the whole stack. If a confirm page shows a higher price or another item, it stops. If a bought item does not arrive in 10 seconds, it does not buy that item again until you pause and resume. If no confirm page opens on a server that had one before, somebody else was faster: nothing was paid, and it searches again.
 
 **Orders:** on the Edit Order page it presses the chest, in whatever slot it is.
 

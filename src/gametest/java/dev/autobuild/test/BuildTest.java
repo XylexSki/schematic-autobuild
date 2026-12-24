@@ -56,6 +56,7 @@ import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.events.ContainerEventHandler;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.DisconnectedScreen;
+import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.inventory.ContainerScreen;
 import net.minecraft.client.gui.screens.inventory.CrafterScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
@@ -191,6 +192,8 @@ public final class BuildTest implements FabricClientGameTest {
 		tests.put("clicks", this::easyPlaceClicks);
 		tests.put("facing", this::buildsWithEasyPlace);
 		tests.put("dense", this::dense);
+		tests.put("distant", this::walksToDistantBlocks);
+		tests.put("stair", this::startsOnTheLowHalfOfAStair);
 		tests.put("parkour", this::parkour);
 		tests.put("water", this::swims);
 		tests.put("bridge", this::bridges);
@@ -914,16 +917,20 @@ public final class BuildTest implements FabricClientGameTest {
 			AutoBuild.config().supplies.set(Config.Supplies.DONUT);
 			AutoBuild.config().useOrders.set(false);
 		});
-		FakeMarket.confirmPrice = "$ 1.2K";
-		start(placement, at(nextX + 1, GROUND, 1));
-		waitFor(() -> status().contains("the price went up"), "price went up");
-		check(!FakeMarket.LOG.contains("confirm") && title().isEmpty(), "went on: " + FakeMarket.LOG);
-		FakeMarket.confirmPrice = null;
-		FakeMarket.delivers = false;
 		Runnable again = () -> context.runOnClient(mc -> {
 			AutoBuild.builder().toggle();
 			AutoBuild.builder().toggle();
 		});
+		FakeMarket.confirmShows = FakeMarket.stack(Items.GLASS, 16, "$ 1.2K");
+		start(placement, at(nextX + 1, GROUND, 1));
+		waitFor(() -> status().contains("the price went up"), "price went up");
+		check(!FakeMarket.LOG.contains("confirm") && title().isEmpty(), "went on: " + FakeMarket.LOG);
+		FakeMarket.confirmShows = FakeMarket.stack(Items.DIRT, 16, "$ 1.1K");
+		again.run();
+		waitFor(() -> status().contains("the confirm page shows another item"), "another item");
+		check(!FakeMarket.LOG.contains("confirm") && title().isEmpty(), "went on: " + FakeMarket.LOG);
+		FakeMarket.confirmShows = null;
+		FakeMarket.delivers = false;
 		again.run();
 		waitFor(() -> status().contains("the item did not arrive"), "item does not arrive");
 		context.waitTicks(700);
@@ -1065,7 +1072,8 @@ public final class BuildTest implements FabricClientGameTest {
 		start(placement, corner.offset(1, 0, 1));
 		finish("floating");
 		compare(placement);
-		check(status().matches(".*Supports to remove: [34]"), status());
+		// Three are enough. A climb that fails costs one more, and a column below every block would be twelve.
+		check(status().matches(".*Supports to remove: [3-5]"), status());
 		check(onServer(corner.offset(7, 0, 4)).is(Blocks.PACKED_ICE) && onServer(corner.offset(2, 0, 7)).is(Blocks.PACKED_ICE), "supports in the wrong place");
 	}
 
@@ -1783,11 +1791,14 @@ public final class BuildTest implements FabricClientGameTest {
 	}
 
 	private void sells() {
-		Map<BlockPos, String> blocks = Map.of(at(0, 0, 0), "stone", at(3, 0, 0), "glass", at(3, 0, 3), "glass");
+		Map<BlockPos, String> blocks = Map.of(at(0, 0, 0), "stone", at(3, 0, 0), "glass", at(3, 0, 3), "glass", at(0, 0, 3), "tuff");
 		FakeMarket.LISTINGS.put("glass stack", List.of(FakeMarket.stack(Items.GLASS, 64, "$ 1K")));
 		SchematicPlacement placement = place("sell", blocks, at(nextX, GROUND, 0));
+		// The player may break it and go on, so the tuff has to stay.
+		BlockPos wrong = at(nextX, GROUND, 3);
+		command("setblock " + text(wrong) + " bricks");
 		List<String> kept = List.of("stone 3", "diamond_pickaxe", "cooked_beef 7", "ender_pearl 16", "diamond 3", "iron_block 2", "golden_apple 5",
-			"dirt[custom_name=\"Mine\"] 64", "packed_ice 64", "water_bucket", "shulker_box", "experience_bottle 4", "ancient_debris 2", "gravel[enchantment_glint_override=true] 5");
+			"dirt[custom_name=\"Mine\"] 64", "packed_ice 64", "water_bucket", "shulker_box", "experience_bottle 4", "ancient_debris 2", "gravel[enchantment_glint_override=true] 5", "tuff 64");
 		for (int slot = 0; slot < 36; slot++) {
 			command("item replace entity @a container." + slot + " with " + (slot < kept.size() ? kept.get(slot) : slot % 2 == 0 ? "bucket 16" : "cobblestone[lore=[\"Worth: $ 6\"]] 64"));
 		}
@@ -1806,9 +1817,9 @@ public final class BuildTest implements FabricClientGameTest {
 			AutoBuild.builder().toggle();
 			AutoBuild.builder().toggle();
 		});
-		finish("sell");
-		compare(placement);
-		check(FakeMarket.LOG.equals(List.of("/sell", "sold {minecraft:bucket=176, minecraft:cobblestone=704, minecraft:stone=2}", "/ah glass stack", "listing 0", "confirm",
+		waitFor(() -> status().contains("Different in the world: 1, first: Tuff"), "all but the tuff");
+		check(blocks() == 3, blocks() + " blocks built");
+		check(FakeMarket.LOG.equals(List.of("/sell", "sold {minecraft:bucket=160, minecraft:cobblestone=704, minecraft:stone=2}", "/ah glass stack", "listing 0", "confirm",
 			"closed Auction (Page 1)")), "went like this: " + FakeMarket.LOG);
 		for (String item : kept.subList(1, kept.size())) {
 			String name = item.replaceFirst("[\\[ ].*", "");
@@ -1835,6 +1846,32 @@ public final class BuildTest implements FabricClientGameTest {
 		compare(placement);
 		check(FakeMarket.LOG.equals(List.of("/ah glass stack", "listing 0", "confirm", "/ah bricks stack", "listing 1", "confirm", "/ah stone stack", "listing 0", "confirm",
 			"closed Auction (Page 1)")) && count("bricks") == 63, "went like this: " + FakeMarket.LOG);
+	}
+
+	/** Farther than one path search gets on open ground. */
+	private void walksToDistantBlocks() {
+		Map<BlockPos, String> blocks = Map.of(at(0, 0, 0), "stone", at(0, 0, 66), "stone", at(2, 0, 66), "stone");
+		SchematicPlacement placement = place("distant", blocks, at(nextX, GROUND, 0));
+		give(blocks);
+		start(placement, at(nextX + 1, GROUND, 1));
+		finish("distant");
+		compare(placement);
+	}
+
+	/** There is no room for the body in the middle of that block, at that height. */
+	private void startsOnTheLowHalfOfAStair() {
+		Map<BlockPos, String> blocks = Map.of(at(0, 0, 0), "stone", at(9, 0, 9), "stone");
+		SchematicPlacement placement = place("low half", blocks, at(nextX, GROUND, 0));
+		give(blocks);
+		BlockPos stair = at(nextX + 4, GROUND, 4);
+		command("setblock " + text(stair) + " oak_stairs[facing=east]");
+		command("tp @a " + (stair.getX() + 0.35) + " " + (stair.getY() + 0.5) + " " + (stair.getZ() + 0.5));
+		context.waitTicks(10);
+		check(context.computeOnClient(mc -> mc.player.onGround() && mc.player.getY() == stair.getY() + 0.5), "not on the low half");
+		context.getInput().pressKey(GLFW.GLFW_KEY_H);
+		context.waitTicks(2);
+		finish("low half");
+		compare(placement);
 	}
 
 	/** Three purchases of the same item. It searches again only when the server closed the list or somebody else was faster. */
@@ -1959,8 +1996,16 @@ public final class BuildTest implements FabricClientGameTest {
 			AutoBuild.config().supplies.set(Config.Supplies.DONUT);
 			AutoBuild.config().useOrders.set(false);
 		});
-		start(place("nothing", Map.of(at(0, 0, 0), "bricks", at(3, 0, 3), "air"), at(nextX, GROUND, 0)), at(nextX + 1, GROUND, 1));
+		start(place("nothing", Map.of(at(0, 0, 0), "bricks", at(3, 0, 3), "glass"), at(nextX, GROUND, 0)), at(nextX + 1, GROUND, 1));
 		waitFor(() -> news().equals("Could not get Bricks: none for sale"), "failure message");
+		waitFor(() -> news().equals("Could not get Glass: none for sale"), "failure message of the other item");
+		waitFor(() -> news().isEmpty(), "message goes away");
+		// Each item is only news once, however often it tries again.
+		FakeMarket.LOG.clear();
+		waitFor(() -> {
+			check(news().isEmpty(), "again: " + news());
+			return FakeMarket.LOG.contains("/ah bricks") && FakeMarket.LOG.contains("/ah glass") && title().isEmpty() && status().contains("Retry in");
+		}, "second try");
 		check(chat.isEmpty(), "in the chat: " + chat);
 		context.runOnClient(mc -> AutoBuild.builder().cancel("Cancelled"));
 
@@ -2011,9 +2056,14 @@ public final class BuildTest implements FabricClientGameTest {
 			mc.getFramerateLimitTracker().latestInputTime = 0;
 			mc.setWindowActive(false);
 		});
-		context.waitTicks(20);
+		// The game opens its pause menu while it draws, after half a second.
+		draw(true);
+		long opens = System.currentTimeMillis() + 1000;
+		waitFor(() -> System.currentTimeMillis() > opens, "half a second");
 		context.runOnClient(mc -> {
-			check(!mc.options.pauseOnLostFocus && mc.screen == null, "the pause menu would open");
+			check(mc.screen == null, "a menu opened: " + mc.screen);
+			// Saved options would stay changed after a crash.
+			check(mc.options.pauseOnLostFocus, "changed the option of the player");
 			check(mc.getFramerateLimitTracker().getFramerateLimit() == 15, "FPS limit is " + mc.getFramerateLimitTracker().getFramerateLimit());
 			mc.setWindowActive(true);
 			mc.getFramerateLimitTracker().onInputReceived();
@@ -2022,9 +2072,14 @@ public final class BuildTest implements FabricClientGameTest {
 		check(context.computeOnClient(mc -> mc.getFramerateLimitTracker().getFramerateLimit()) == normal, "the FPS limit stays");
 		command("give @a stone 1");
 		finish("away");
-		context.waitTicks(2);
-		check(context.computeOnClient(mc -> mc.options.pauseOnLostFocus), "the pause option stays off");
 		compare(placement);
+		context.runOnClient(mc -> mc.setWindowActive(false));
+		waitFor(() -> context.computeOnClient(mc -> mc.screen instanceof PauseScreen), "pause menu without a build");
+		context.runOnClient(mc -> {
+			mc.setWindowActive(true);
+			mc.options.pauseOnLostFocus = false;
+			mc.setScreen(null);
+		});
 	}
 
 	private void creative() {

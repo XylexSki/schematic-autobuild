@@ -40,7 +40,7 @@ public final class PathSearch {
 	public record Spot(BlockPos pos, double floor, double cost, Spot from, Move move) {
 	}
 
-	private static final double STEP = 0.6;
+	static final double STEP = 0.6;
 	private static final double JUMP = 1.2;
 	/** Deeper falls hurt. */
 	static final double DROP = 3;
@@ -59,10 +59,12 @@ public final class PathSearch {
 	/** Keeps a search for one block from looking everywhere else first. */
 	private static final double PULL = 10;
 	private static final double REACH = 4;
+	/** At the goal it looks this much farther, for other sides to stand on. */
+	private static final double AROUND = 30;
 	/** How far a running player strays from the line, with half the body. */
 	private static final double WIDE = 0.42;
 	private static final double SAMPLE = 0.25;
-	/** shortcut: covers roughly a 90 by 90 floor, raise it if bigger builds stop with "cannot be reached". */
+	/** shortcut: covers roughly a 90 by 90 floor, and more only straight towards a goal. Raise it if a long way round is not found. */
 	private static final int LIMIT = 8000;
 
 	private final Ground ground;
@@ -73,6 +75,8 @@ public final class PathSearch {
 	private final Long2ObjectOpenHashMap<Spot> done = new Long2ObjectOpenHashMap<>();
 	private BlockPos goal;
 	private Predicate<BlockPos> mayPlace;
+	/** The search is over at this cost, once it is at the goal. */
+	private double end = Double.MAX_VALUE;
 
 	/** Sprint allows longer jumps. A drop above DROP hurts, so it comes last. */
 	public PathSearch(Ground ground, BlockPos start, double floor, boolean jump, boolean sprint, double drop) {
@@ -83,7 +87,7 @@ public final class PathSearch {
 		open.add(new Spot(start, floor, 0, null, Move.WALK));
 	}
 
-	/** Looks around this block first, and may place blocks on the way. */
+	/** Looks around this block first, and may place blocks on the way. With null it places nothing and is done soon after it got there. */
 	public PathSearch towards(BlockPos goal, Predicate<BlockPos> mayPlace) {
 		this.goal = goal;
 		this.mayPlace = mayPlace;
@@ -106,7 +110,12 @@ public final class PathSearch {
 	}
 
 	public boolean isDone() {
-		return open.isEmpty() || done.size() >= LIMIT;
+		return open.isEmpty() || done.size() >= LIMIT || rank(open.peek()) > end;
+	}
+
+	/** Every spot with a lower path cost is found, so no spot closer than this is missing. */
+	public double reached() {
+		return open.isEmpty() ? Double.MAX_VALUE : rank(open.peek());
 	}
 
 	/** Takes the best open spot and adds the ways that go on from there. Null when there already was a better way to it. */
@@ -114,6 +123,9 @@ public final class PathSearch {
 		Spot spot = open.poll();
 		if (done.putIfAbsent(spot.pos.asLong(), spot) != null) {
 			return null;
+		}
+		if (goal != null && mayPlace == null && spot.pos.distSqr(goal) <= REACH * REACH) {
+			end = Math.min(end, spot.cost + AROUND);
 		}
 		int x = spot.pos.getX();
 		int y = spot.pos.getY();
@@ -135,11 +147,11 @@ public final class PathSearch {
 			for (Direction side : Direction.Plane.HORIZONTAL) {
 				leap(spot, side.getStepX(), side.getStepZ());
 			}
-			if (goal != null && spot.floor == y && mayPlace.test(spot.pos)) {
+			if (mayPlace != null && spot.floor == y && mayPlace.test(spot.pos)) {
 				add(spot, spot.pos.above(), y + 1, PLACE_COST, Move.PILLAR);
 			}
 		}
-		if (goal != null && spot.floor == y) {
+		if (mayPlace != null && spot.floor == y) {
 			for (Direction side : Direction.Plane.HORIZONTAL) {
 				BlockPos to = spot.pos.relative(side);
 				if (Double.isNaN(ground.floor(to.getX(), y, to.getZ())) && ground.fits(to.getX(), y, to.getZ()) && mayPlace.test(to.below())) {
@@ -158,7 +170,7 @@ public final class PathSearch {
 
 	/** With blocks to place there is always a way back. */
 	private double noWayBack(double rise) {
-		return goal == null && rise < -JUMP ? NO_WAY_BACK : 0;
+		return mayPlace == null && rise < -JUMP ? NO_WAY_BACK : 0;
 	}
 
 	private void step(Spot from, int dx, int dz) {

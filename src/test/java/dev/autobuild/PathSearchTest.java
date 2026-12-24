@@ -3,9 +3,11 @@ package dev.autobuild;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.autobuild.PathSearch.Move;
 import dev.autobuild.PathSearch.Spot;
+import java.util.Arrays;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import org.junit.jupiter.api.Test;
@@ -100,6 +102,25 @@ class PathSearchTest {
 		assertNull(find(false, true, "505", 2, 5));
 		// Something in the way of the head.
 		assertNull(find(true, true, "575", 2, 5));
+	}
+
+	@Test
+	void findsDistantSpotsWhenItGoesTowardsThem() {
+		// Two floors with a wall in between, and a hole in the wall far to the side.
+		String[] rows = new String[120];
+		Arrays.fill(rows, "0".repeat(60) + "9" + "0".repeat(99));
+		rows[70] = "0".repeat(160);
+		BlockPos goal = new BlockPos(150, 0, 60);
+		PathSearch around = search(true, true, rows);
+		assertNull(around.at(goal));
+		assertTrue(around.reached() < Math.sqrt(goal.distSqr(BlockPos.ZERO)));
+		PathSearch search = open(true, true, 3, rows).towards(goal, null);
+		while (!search.isDone()) {
+			search.next();
+		}
+		assertNotNull(search.at(goal));
+		assertNotNull(search.at(goal.offset(4, 0, 4)));
+		assertEquals(List.of(), PathSearch.placed(search.at(goal)));
 	}
 
 	@Test

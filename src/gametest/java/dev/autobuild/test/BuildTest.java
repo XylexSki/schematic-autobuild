@@ -223,6 +223,8 @@ public final class BuildTest implements FabricClientGameTest {
 		tests.put("sell", this::sells);
 		tests.put("trip", this::buysEverythingAtOnce);
 		tests.put("again", this::buysAgainFromTheOpenList);
+		tests.put("pages", this::looksAtTheNextPages);
+		tests.put("wait", this::waitsOnTheOrderPages);
 		tests.put("around", this::buysOnlyForTheBlocksAround);
 		tests.put("chests", this::findsTheChestOfAnOrder);
 		tests.put("messages", this::messagesStayOutOfTheChat);
@@ -841,7 +843,7 @@ public final class BuildTest implements FabricClientGameTest {
 		context.takeScreenshot("menu-keyboard");
 		scroll(0);
 		typesValues();
-		scroll(0.62);
+		scroll(0.8);
 		context.getInput().setCursorPos(360, 400);
 		context.waitTicks(2);
 		context.takeScreenshot("menu-supplies");
@@ -1965,6 +1967,8 @@ public final class BuildTest implements FabricClientGameTest {
 		check(FakeMarket.LOG.isEmpty(), "used " + FakeMarket.LOG);
 		context.runOnClient(mc -> {
 			AutoBuild.config().sell.set(true);
+			// All stacks together take longer than a menu may take to open.
+			AutoBuild.config().inventorySpeed.set(600, 600);
 			AutoBuild.builder().toggle();
 			AutoBuild.builder().toggle();
 		});
@@ -2117,6 +2121,83 @@ public final class BuildTest implements FabricClientGameTest {
 			}
 			check(FakeMarket.LOG.equals(wanted), way + " went like this: " + FakeMarket.LOG);
 		}
+	}
+
+	/** Other items fill the first page, and listings above the buy limit the second one. */
+	private void looksAtTheNextPages() {
+		Map<BlockPos, String> blocks = new LinkedHashMap<>();
+		for (int i = 0; i < 20; i++) {
+			blocks.put(at(i % 5, 0, i / 5), "glass");
+		}
+		for (String way : List.of("list", "same", "arrow stays", "no arrow", "off")) {
+			fresh();
+			boolean sold = way.equals("list") || way.equals("same");
+			List<ItemStack> listings = new ArrayList<>();
+			for (int i = 0; i < 46; i++) {
+				listings.add(FakeMarket.stack(Items.GLASS_PANE, 64, "$ " + (i + 1)));
+			}
+			if (sold) {
+				listings.removeLast();
+				for (int i = 0; i < 45; i++) {
+					listings.add(FakeMarket.stack(Items.GLASS, 16, "$ " + (i + 2) + "M"));
+				}
+				listings.add(FakeMarket.stack(Items.GLASS, 16, "$ 1.1K"));
+				listings.add(FakeMarket.stack(Items.GLASS, 16, "$ 1K"));
+			}
+			FakeMarket.LISTINGS.put("glass stack", listings);
+			FakeMarket.LISTINGS.put("glass", List.of(FakeMarket.stack(Items.GLASS, 16, "$ 1K"), FakeMarket.stack(Items.GLASS, 16, "$ 1K")));
+			FakeMarket.after = way.equals("same") ? FakeMarket.After.SAME : FakeMarket.After.LIST;
+			FakeMarket.arrowStays = way.equals("arrow stays");
+			SchematicPlacement placement = place("pages " + way, blocks, at(nextX, GROUND, 0));
+			context.runOnClient(mc -> {
+				AutoBuild.config().supplies.set(Config.Supplies.DONUT);
+				AutoBuild.config().useOrders.set(false);
+				AutoBuild.config().nextPage.set(!way.equals("off"));
+			});
+			start(placement, at(nextX + 2, GROUND, 2));
+			finish(placement.getName());
+			compare(placement);
+			List<String> twice = List.of("listing 0", "confirm", "listing 0", "confirm", "closed Auction (Page 1)");
+			List<String> wanted = new ArrayList<>(List.of("/ah glass stack"));
+			if (way.equals("same")) {
+				wanted.addAll(List.of("button 53", "button 53", "listing 0", "listing 0", "closed Auction (Page 1)"));
+			} else if (sold) {
+				wanted.addAll(List.of("button 53", "button 53", "listing 0", "confirm", "button 53", "button 53", "listing 0", "confirm", "closed Auction (Page 1)"));
+			} else {
+				wanted.addAll(way.equals("off") ? List.of() : way.equals("no arrow") ? List.of("button 53") : List.of("button 53", "button 53"));
+				wanted.add("/ah glass");
+				wanted.addAll(twice);
+			}
+			check(FakeMarket.LOG.equals(wanted), way + " went like this: " + FakeMarket.LOG);
+		}
+	}
+
+	/** Also when the delay is longer than the time a page may take to open. */
+	private void waitsOnTheOrderPages() {
+		int[] took = new int[2];
+		for (int on = 0; on < 2; on++) {
+			fresh();
+			boolean delay = on == 1;
+			FakeMarket.ORDERED.add(new ItemStack(Items.STONE, 64));
+			SchematicPlacement placement = place("order delay " + delay, Map.of(at(0, 0, 0), "stone", at(3, 0, 3), "stone"), at(nextX, GROUND, 0));
+			context.runOnClient(mc -> {
+				AutoBuild.config().supplies.set(Config.Supplies.DONUT);
+				AutoBuild.config().orderWait.set(3, 3);
+				AutoBuild.config().orderDelay.set(delay);
+				AutoBuild.config().orderDelayTime.set(4000, 4000);
+			});
+			start(placement, at(nextX + 1, GROUND, 1));
+			waitFor(() -> FakeMarket.LOG.contains("/order"), "orders");
+			while (!FakeMarket.LOG.contains("collect") && took[on] < 1000) {
+				context.waitTick();
+				took[on]++;
+			}
+			finish(placement.getName());
+			compare(placement);
+			check(FakeMarket.LOG.equals(List.of("/order", "collect", "closed Orders -> Collect Items")), "went like this: " + FakeMarket.LOG);
+		}
+		System.out.println("CHECKED order delay, ticks from /order to the items: off " + took[0] + ", 4 pages with 80 ticks " + took[1]);
+		check(took[0] < 80 && took[1] >= 320 && took[1] < 400, "wrong delay");
 	}
 
 	/** Not for the other end of the layer, and not for the next layer, before it gets there. */

@@ -103,7 +103,8 @@ class SettingTest {
 	@Test
 	void optionsShowOnlyWhileTheyDoSomething() {
 		Config config = new Config(dir);
-		List<Setting> hidden = List.of(config.holdAimTime, config.directionalTicks, config.smartInventory, config.sell, config.useOrders, config.orderWait, config.priceLimit, config.buyLimit, config.blockFamily, config.useHome,
+		List<Setting> hidden = List.of(config.holdAimTime, config.directionalTicks, config.smartInventory, config.sell, config.useOrders, config.orderWait, config.orderDelay, config.orderDelayTime,
+			config.nextPage, config.priceLimit, config.buyLimit, config.blockFamily, config.useHome,
 			config.homeSlot, config.useBackup, config.backupSlot, config.layerFailsafe, config.layerFall, config.commandDelay);
 		assertEquals(hidden, config.all.stream().filter(setting -> !config.isShown(setting)).toList());
 		config.easyPlace.set(true);
@@ -119,7 +120,7 @@ class SettingTest {
 		assertFalse(config.isShown(config.afkFps));
 
 		config.autoEat.set(Config.Food.STEAK);
-		assertTrue(config.isShown(config.buyLimit) && config.isShown(config.priceLimit) && config.isShown(config.commandDelay));
+		assertTrue(config.isShown(config.buyLimit) && config.isShown(config.priceLimit) && config.isShown(config.nextPage) && config.isShown(config.commandDelay));
 		assertTrue(config.isShown(config.sell));
 		assertFalse(config.isShown(config.useOrders) || config.isShown(config.useHome) || config.isShown(config.smartInventory));
 		config.autoEat.set(Config.Food.OFF);
@@ -133,10 +134,13 @@ class SettingTest {
 			config.supplies.set(server);
 			hidden.stream().forEach(setting -> assertTrue(config.isShown(setting), setting.label));
 		}
+		config.orderDelay.set(false);
+		assertFalse(config.isShown(config.orderDelayTime));
+		config.orderDelay.set(true);
 		config.useOrders.set(false);
 		config.useBackup.set(false);
 		config.layerFailsafe.set(false);
-		assertFalse(config.isShown(config.orderWait) || config.isShown(config.backupSlot) || config.isShown(config.layerFall));
+		assertFalse(config.isShown(config.orderWait) || config.isShown(config.orderDelay) || config.isShown(config.orderDelayTime) || config.isShown(config.backupSlot) || config.isShown(config.layerFall));
 	}
 
 	@Test

@@ -190,6 +190,13 @@ public final class Config {
 	public final Num orderWait = Num.one("orderWaitSeconds", "Order wait (s)", 10, 3, 60, 1,
 		"How long to wait for the Orders pages. It tries /order once more after this time, then uses /ah."
 			+ " Also the longest wait for the Orders page that comes back after closing the list.");
+	public final Bool orderDelay = new Bool("orderDelay", "Order delay", true,
+		"Wait a moment on each Orders page before clicking, instead of going straight to your order.");
+	public final Num orderDelayTime = Num.range("orderDelayMs", "Order delay (ms)", 500, 1000, 0, 5000, 50,
+		"How long it waits on each of these pages: Orders, Your Orders, Edit Order and Collect Items. A new value is picked from this range each time.");
+	public final Bool nextPage = new Bool("nextPage", "Next page", true,
+		"When there is nothing to buy on a page of /ah, click the arrow at the bottom right and look at the next page, up to 10 pages."
+			+ " When off, it only looks at the first page.");
 	public final Num priceLimit = Num.one("priceLimit", "Price limit", 2, 1, 10, 0.1,
 		"Price increase max: compares with the cheapest matching item on /ah. If one costs 1k, 2 allows up to 128k for a stack of 64.");
 	public final Num buyLimit = Num.one("buyLimit", "Buy limit", 1_000_000, 1_000, 10_000_000, 1_000,
@@ -220,7 +227,7 @@ public final class Config {
 	public final List<Setting> all = List.of(mode, easyPlace, withoutEasyPlace, teamwork, blockOrder, alwaysShift, holdAim, holdAimTime, stability, confirmTime, placeDelay, directionalDelay,
 		directionalTicks, breaks, blockCount, breakMinutes, ghostStop, ghostCount, aimSpeed, flick, varyAim, smoothCamera, showNext, background, afk, afkFps, planTime, inputStop, openWait,
 		inventorySpeed, clickSwaps, hotbarDelay, speedPotion, sprint, jump, eagleLead, offhandTotem, autoEat, supplies, smartInventory, sell, useOrders,
-		orderWait, priceLimit, buyLimit, blockFamily, useHome, homeSlot, useBackup, backupSlot, layerFailsafe, layerFall, support, webhook, debug,
+		orderWait, orderDelay, orderDelayTime, nextPage, priceLimit, buyLimit, blockFamily, useHome, homeSlot, useBackup, backupSlot, layerFailsafe, layerFall, support, webhook, debug,
 		commandDelay);
 	/** The name of each group of options, by the first one in it, which has to show always. */
 	public final Map<Setting, String> headings = Map.of(mode, "Building", aimSpeed, "Camera", background, "Performance", openWait, "Inventory", speedPotion, "Player",
@@ -258,9 +265,11 @@ public final class Config {
 			return anySupplies || auction;
 		} else if (setting == useOrders || setting == blockFamily) {
 			return server;
-		} else if (setting == orderWait) {
+		} else if (setting == orderWait || setting == orderDelay) {
 			return server && useOrders.get();
-		} else if (setting == priceLimit || setting == buyLimit) {
+		} else if (setting == orderDelayTime) {
+			return server && useOrders.get() && orderDelay.get();
+		} else if (setting == nextPage || setting == priceLimit || setting == buyLimit) {
 			return auction;
 		} else if (setting == useHome) {
 			return anySupplies;

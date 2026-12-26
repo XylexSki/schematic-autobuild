@@ -28,7 +28,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** The /ah, /order, /sell and home commands of a DonutSMP-like server, with the menus from the screenshots. */
 final class FakeMarket {
-	/** What the server shows after a purchase: the list as a new menu, nothing, or no confirm page and the same list all the time. */
+	/** What the server shows after a purchase: the first page as a new menu, nothing, or no confirm page and the same menu all the time, also for other pages. */
 	enum After {
 		LIST, CLOSED, SAME
 	}
@@ -50,6 +50,8 @@ final class FakeMarket {
 	static volatile After after = After.LIST;
 	/** After the first purchase, this many clicks on a listing do nothing, because somebody else was faster. */
 	static volatile int taken;
+	/** The last page has an arrow to the next one, too, but it does nothing. */
+	static volatile boolean arrowStays;
 	/** The slot of the chest on the Edit Order page. */
 	static volatile int chest = 13;
 	/** False for a world without the commands of a server. */
@@ -74,6 +76,7 @@ final class FakeMarket {
 		delivers = true;
 		after = After.LIST;
 		taken = 0;
+		arrowStays = false;
 		chest = 13;
 		open = true;
 	}
@@ -83,7 +86,7 @@ final class FakeMarket {
 			dispatcher.register(Commands.literal("ah").requires(source -> open).then(Commands.argument("search", StringArgumentType.greedyString()).executes(c -> {
 				String search = StringArgumentType.getString(c, "search");
 				LOG.add("/ah " + search);
-				auction(c.getSource().getPlayerOrException(), LISTINGS.getOrDefault(search, List.of()));
+				auction(c.getSource().getPlayerOrException(), LISTINGS.getOrDefault(search, List.of()), 0);
 				return 1;
 			})));
 			dispatcher.register(Commands.literal("order").requires(source -> open).executes(c -> {
@@ -145,24 +148,50 @@ final class FakeMarket {
 		replacing = false;
 	}
 
-	private static void auction(ServerPlayer player, List<ItemStack> all) {
-		List<ItemStack> listings = new ArrayList<>(all);
-		Map<Integer, ItemStack> items = new HashMap<>(Map.of(47, named(Items.HOPPER, "Filter"), 49, named(Items.ANVIL, "Refresh"), 53, named(Items.ARROW, "Next")));
-		for (int i = 0; i < listings.size(); i++) {
-			items.put(i, listings.get(i));
+	private static Map<Integer, ItemStack> auctionPage(List<ItemStack> listings, int page) {
+		Map<Integer, ItemStack> items = new HashMap<>(Map.of(47, named(Items.HOPPER, "Filter"), 49, named(Items.ANVIL, "Refresh")));
+		for (int i = 0; i < 45 && page * 45 + i < listings.size(); i++) {
+			items.put(i, listings.get(page * 45 + i));
 		}
-		open(player, "Auction (Page 1)", 6, items, (p, slot, type) -> {
-			if (slot < listings.size() && taken > 0 && LOG.contains("confirm")) {
+		if (page > 0) {
+			items.put(45, named(Items.ARROW, "Previous"));
+		}
+		if (arrowStays || (page + 1) * 45 < listings.size()) {
+			items.put(53, named(Items.ARROW, "Next"));
+		}
+		return items;
+	}
+
+	private static void auction(ServerPlayer player, List<ItemStack> all, int first) {
+		List<ItemStack> listings = new ArrayList<>(all);
+		int[] page = {first};
+		open(player, "Auction (Page " + (first + 1) + ")", 6, auctionPage(listings, first), (p, slot, type) -> {
+			Runnable show = () -> {
+				Map<Integer, ItemStack> items = auctionPage(listings, page[0]);
+				for (int i = 0; i < 54; i++) {
+					((ChestMenu) p.containerMenu).getContainer().setItem(i, items.getOrDefault(i, ItemStack.EMPTY));
+				}
+			};
+			int index = page[0] * 45 + slot;
+			if (slot >= 45) {
+				LOG.add("button " + slot);
+				if (slot == 53 && (page[0] + 1) * 45 < listings.size()) {
+					if (after == After.SAME) {
+						page[0]++;
+						show.run();
+					} else {
+						auction(p, listings, page[0] + 1);
+					}
+				}
+			} else if (index < listings.size() && taken > 0 && LOG.contains("confirm")) {
 				taken--;
 				LOG.add("taken");
-			} else if (slot < listings.size()) {
+			} else if (index < listings.size()) {
 				LOG.add("listing " + slot);
-				ItemStack listing = listings.get(slot);
+				ItemStack listing = listings.get(index);
 				if (after == After.SAME) {
-					listings.remove(slot);
-					for (int i = 0; i <= listings.size(); i++) {
-						((ChestMenu) p.containerMenu).getContainer().setItem(i, i < listings.size() ? listings.get(i) : ItemStack.EMPTY);
-					}
+					listings.remove(index);
+					show.run();
 					p.getInventory().add(new ItemStack(listing.getItem(), listing.getCount()));
 					return;
 				}
@@ -173,7 +202,7 @@ final class FakeMarket {
 						LOG.add("confirm");
 						if (after == After.LIST) {
 							listings.remove(listing);
-							auction(buyer, listings);
+							auction(buyer, listings, 0);
 						} else {
 							buyer.closeContainer();
 						}

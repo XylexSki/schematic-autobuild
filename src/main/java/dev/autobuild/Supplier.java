@@ -37,7 +37,7 @@ import net.minecraft.world.item.component.ItemLore;
  */
 final class Supplier {
 	private enum Phase {
-		IDLE, SELL, ORDERS, LIST, EDIT, COLLECT, AUCTION, BUY, BACK, GIVE, CLOSE, DONE
+		IDLE, SELL, ORDERS, LIST, EDIT, COLLECT, AUCTION, PAGE, BUY, BACK, GIVE, CLOSE, DONE
 	}
 
 	interface Swap {
@@ -51,8 +51,10 @@ final class Supplier {
 	private static final int NO_AUCTION_TICKS = 6000;
 	/** The server shows the list again this long after a purchase, or not at all. */
 	private static final int BACK_TICKS = 30;
-	/** No confirm page after this long: somebody else was faster. */
+	/** No confirm page after this long: somebody else was faster. No other page of the list: this was the last one. */
 	private static final int LOST_TICKS = 60;
+	/** shortcut: looks at 450 listings at most, make it an option when that is not enough. */
+	private static final int MOST_PAGES = 10;
 	private static final int MOST_LOST = 3;
 	/** A menu that a slow server opens this late is still an answer to our command. */
 	private static final int LATE_TICKS = 600;
@@ -103,6 +105,13 @@ final class Supplier {
 	private ItemStack sold = ItemStack.EMPTY;
 	/** What the cheapest listing since the last search costs each, or infinite right after a search. */
 	private double cheapest;
+	/** How many pages it looked at since the last search, and what was on the last one. */
+	private int pages;
+	private List<ItemStack> seen = List.of();
+	/** Since the last search: it bought something, saw listings that cost too much, or saw some without a clear price. */
+	private boolean shopped;
+	private boolean dear;
+	private boolean unclear;
 	/** The list is open again after a purchase, so there may be more to buy without a new search. */
 	private boolean again;
 	private int lost;
@@ -206,10 +215,7 @@ final class Supplier {
 		amount = count;
 		this.plan = plan;
 		if (goOn) {
-			phase = Phase.AUCTION;
-			waited = 0;
-			// Looks at the list for a moment, as at a new one.
-			menuId = -1;
+			look();
 			return true;
 		}
 		item = wanted;
@@ -263,8 +269,19 @@ final class Supplier {
 		stale = command != null && mc.screen instanceof ContainerScreen screen ? screen.getMenu().containerId : -1;
 		if (command != null) {
 			cheapest = Double.POSITIVE_INFINITY;
+			pages = 1;
+			shopped = false;
+			dear = false;
+			unclear = false;
 			typing.type(command);
 		}
+	}
+
+	/** Looks at the open list for a moment, as at a new one. */
+	private void look() {
+		phase = Phase.AUCTION;
+		waited = 0;
+		menuId = -1;
 	}
 
 	private void closeThen(Phase to) {
@@ -339,7 +356,8 @@ final class Supplier {
 		if (waited++ == 0) {
 			lateUntil = now + LATE_TICKS;
 		}
-		boolean late = waited > config.orderWait.asInt() * 20;
+		// A page that opened in time still gets its own wait.
+		boolean late = waited > config.orderWait.asInt() * 20 + menuWait;
 		switch (phase) {
 			case SELL -> sell(player);
 			case ORDERS -> orders(player, late);
@@ -347,6 +365,7 @@ final class Supplier {
 			case EDIT -> edit(player, late);
 			case COLLECT -> collect(player, late);
 			case AUCTION -> auction(player);
+			case PAGE -> page();
 			case BUY -> buy(player);
 			case BACK -> back();
 			case GIVE -> {
@@ -534,38 +553,81 @@ final class Supplier {
 			return;
 		}
 		List<Offer> offers = new ArrayList<>();
-		boolean unclear = false;
+		boolean hidden = false;
 		for (int slot = 0; slot < page(menu); slot++) {
 			ItemStack stack = menu.getSlot(slot).getItem();
 			if (fits(stack)) {
 				OptionalDouble price = Market.price(lore(stack));
-				unclear |= price.isEmpty();
+				hidden |= price.isEmpty();
 				if (price.isPresent()) {
 					offers.add(new Offer(slot, stack.getCount(), price.getAsDouble()));
 				}
 			}
 		}
-		boolean searched = Double.isInfinite(cheapest);
-		// What is left on the list must not cost much more than what it started with.
+		boolean any = !offers.isEmpty();
+		double lowest = offers.stream().mapToDouble(Offer::each).reduce(cheapest, Math::min);
+		// What is left on the list, or on the next page, must not cost much more than what it started with.
 		offers.removeIf(left -> left.each() > cheapest * config.priceLimit.lo());
 		offer = Market.pick(offers, config.buyLimit.lo(), config.priceLimit.lo());
-		if (offer == null && !searched) {
+		if (offer == null) {
 			if (menuTicks > menuWait + FILL_TICKS) {
-				go(Phase.AUCTION);
-			}
-			return;
-		}
-		if (offers.isEmpty()) {
-			if (menuTicks > menuWait + FILL_TICKS && !food && !family && !single && !unclear) {
-				single = true;
-				go(Phase.AUCTION);
-			} else if (menuTicks > menuWait + FILL_TICKS) {
-				fail(unclear ? "the price on /ah is not readable" : "none for sale");
+				AutoBuild.debug("Nothing to buy for {} on page {}: {}", item, pages, offers);
+				cheapest = lowest;
+				dear |= any;
+				unclear |= hidden;
+				turnPage(player, menu);
 			}
 			return;
 		}
 		AutoBuild.debug("Offers for {}: {}. Taking {}", item, offers, offer);
-		if (offer == null) {
+		cheapest = lowest;
+		sold = menu.getSlot(offer.slot()).getItem().copy();
+		bought = sold.getItem();
+		before = Stock.count(player, bought);
+		listingId = menu.containerId;
+		click(player, menu, offer.slot(), ClickType.PICKUP);
+		go(Phase.BUY);
+	}
+
+	private void turnPage(LocalPlayer player, ChestMenu menu) {
+		int arrow = -1;
+		// The one on the left goes back.
+		for (int slot = size(menu) - 4; slot < size(menu); slot++) {
+			if (menu.getSlot(slot).getItem().is(Items.ARROW)) {
+				arrow = slot;
+			}
+		}
+		boolean empty = find(menu, page(menu), stack -> !stack.isEmpty()) < 0;
+		if (arrow < 0 || empty || pages >= MOST_PAGES || !config.nextPage.get()) {
+			searchElse();
+			return;
+		}
+		pages++;
+		listingId = menu.containerId;
+		seen = menu.getItems().subList(0, page(menu));
+		click(player, menu, arrow, ClickType.PICKUP);
+		go(Phase.PAGE);
+	}
+
+	/** The next page is a new menu, or the same one with other items. */
+	private void page() {
+		if (isListOpen()) {
+			ChestMenu menu = ((ContainerScreen) mc.screen).getMenu();
+			if (menu.containerId != listingId || !ItemStack.listMatches(seen, menu.getItems().subList(0, page(menu)))) {
+				look();
+				return;
+			}
+		}
+		if (waited > LOST_TICKS) {
+			searchElse();
+		}
+	}
+
+	/** There was nothing to buy on any page. */
+	private void searchElse() {
+		if (shopped) {
+			go(Phase.AUCTION);
+		} else if (dear) {
 			if (!food && config.blockFamily.get() && !family && Market.family(BuiltInRegistries.ITEM.getKey(item).getPath()) != null) {
 				family = true;
 				single = false;
@@ -573,15 +635,12 @@ final class Supplier {
 			} else {
 				fail("every listing is above your buy limit");
 			}
-			return;
+		} else if (!food && !family && !single && !unclear) {
+			single = true;
+			go(Phase.AUCTION);
+		} else {
+			fail(unclear ? "the price on /ah is not readable" : "none for sale");
 		}
-		cheapest = offers.stream().mapToDouble(Offer::each).reduce(cheapest, Math::min);
-		sold = menu.getSlot(offer.slot()).getItem().copy();
-		bought = sold.getItem();
-		before = Stock.count(player, bought);
-		listingId = menu.containerId;
-		click(player, menu, offer.slot(), ClickType.PICKUP);
-		go(Phase.BUY);
 	}
 
 	private boolean fits(ItemStack stack) {
@@ -594,6 +653,7 @@ final class Supplier {
 			if (bought != item) {
 				swap.swap(item, bought, offer.count());
 			}
+			shopped = true;
 			got("Bought " + offer.count() + " " + name(bought) + " for " + Market.show(offer.price()));
 			go(Phase.BACK);
 			return;
@@ -659,7 +719,8 @@ final class Supplier {
 		if (menuId != screen.getMenu().containerId) {
 			menuId = screen.getMenu().containerId;
 			menuTicks = 0;
-			menuWait = Math.max(2, Builder.ticks(config.openWait.sample(random)));
+			boolean slow = config.orderDelay.get() && Menus.title(screen).startsWith("orders");
+			menuWait = Math.max(2, Builder.ticks((slow ? config.orderDelayTime : config.openWait).sample(random)));
 			AutoBuild.debug("Menu \"{}\"", Menus.title(screen));
 		}
 		return ++menuTicks > menuWait ? screen.getMenu() : null;
@@ -685,6 +746,8 @@ final class Supplier {
 
 	private void click(LocalPlayer player, ChestMenu menu, int slot, ClickType type) {
 		AutoBuild.debug("Clicking slot {}: {}", slot, menu.getSlot(slot).getItem());
+		// The server has as long to answer this click as it had for the last one.
+		waited = 0;
 		mc.gameMode.handleInventoryMouseClick(menu.containerId, slot, 0, type, player);
 	}
 

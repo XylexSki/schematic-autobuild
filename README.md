@@ -14,7 +14,7 @@ You need Java 21 and these mods for 1.21.11 in your `mods` folder:
 | Fabric API | 0.141.7+1.21.11 | Keys, HUD, tick events |
 | Litematica | 0.26.17 | Loads schematics and shows them in the world |
 | MaLiLib | 0.27.21 | Litematica needs it |
-| `autobuild-1.13.0.jar` | | This mod |
+| `autobuild-1.14.0.jar` | | This mod |
 
 The server needs nothing.
 
@@ -103,13 +103,15 @@ All of this is **off** until you turn it on in the menu (`B`), because it spends
 | Option | What happens |
 |---|---|
 | Auto eat: Steak or Golden carrots | Eats at 7 of 10 food bars or less. When you have none, it types `/ah steak stack` or `/ah golden carrot stack` and clicks the biggest listing with a fair price. With Give commands, or in single player, it uses `/give` |
-| Supplies: DonutSMP or Hugo SMP | Missing blocks: first `/order` > Your Orders > Edit Order > Collect Items (Use orders), then `/ah <block> stack`, and `/ah <block>` when nobody sells whole stacks |
+| Supplies: DonutSMP or Hugo SMP | Missing blocks: first `/order` > Your Orders > Edit Order > Collect Items (Use orders), then `/ah <block> stack`, and `/ah <block>` when no page has whole stacks |
 | Supplies: Give commands | Missing blocks and food with `/give`, in whole stacks |
 | In single player | There is no `/ah`, `/order`, `/sell` or `/home`, so it uses `/give` and `/tp`, whatever you picked. The world needs cheats turned on |
 | How much it gets | Only what the unfinished blocks near you on the current layer need, up to about 10 blocks farther away than the nearest one, in whole stacks. It goes shopping as soon as it has nothing left for the blocks around you. Nothing is bought for the other end of the layer or for the next layers before it gets there |
 | Smart inventory (on) | Once it is shopping, it goes on until everything for the blocks around you is there or the inventory is full. The auction house stays open for that: it buys again from the same list, and types `/ah` again only for another item, when the list has nothing more that fits, or when the server closed it. With Use /sell it also makes the room for that first |
 | Use /sell (off) | When the inventory needs space: opens `/sell`, puts in every stack that the build does not need, such as empty buckets, and presses the lime or green glass pane, in whatever slot it is. **This cannot be undone.** It keeps tools, armor, food, potions, pearls, totems, shulker boxes, valuables, rare, named and enchanted items, everything the build still needs (also for spots that have a wrong block now), and the support block |
-| Price limit, Buy limit | A listing is skipped when it costs more per item than the cheapest one on the page times the price limit, or more than the buy limit in total. When it buys again from the same list, the cheapest one of the first look still counts |
+| Order delay (on) | Waits 500 to 1000 ms on each of the pages Orders, Your Orders, Edit Order and Collect Items before it clicks. You can set another range. Off: only the short Open inv. wait |
+| Next page (on) | When a page of `/ah` has nothing it can buy, it clicks the arrow at the bottom right and looks at the next page, up to 10 pages for each search. That takes about 3 seconds per page. Off: only the first page |
+| Price limit, Buy limit | A listing is skipped when it costs more per item than the cheapest one times the price limit, or more than the buy limit in total. The cheapest one is the cheapest that it saw since it typed `/ah`, on the pages up to this one |
 | Block family | If gray concrete is above the buy limit, it buys the first colour from `/ah concrete` that fits the limits. The build then differs from the schematic |
 | Use home, Use backup home | On each layer: `/delhome N` and `/sethome N`. **This replaces the homes with these numbers.** Give commands uses `/tp` instead |
 | Layer failsafe, Layer fall Y | When your feet are more than 2 blocks below the layer: stand still and `/home N`. The backup is next if that fails, if returning 3 times does not help, or if you suffocate |
@@ -150,7 +152,7 @@ Both change the game's own settings only while a build runs, and put them back a
 | ... needs a block beside or above it, because it hangs from the top | Same for upside-down stairs, top slabs and top trapdoors |
 | ... cannot be reached on foot | Turn on Jump, choose a Support block, or build a stair yourself |
 | The /sell menu has no green glass pane | This server's menu is different. Nothing was put in |
-| Could not get ...: none for sale | Nothing on the first page fits. It tries again after 30 seconds |
+| Could not get ...: none for sale | Nothing fits on the pages it looked at. It tries again after 30 seconds |
 | Could not get ...: /give did not work | You need operator rights, or cheats in single player |
 | Could not get ...: /ah opened no auction house | This server may not have `/ah`. It tries again after 5 minutes |
 | Could not get ...: every listing is above your buy limit | Raise the buy limit, or turn on Block family |
@@ -191,7 +193,7 @@ Turns speed up, slow down and bend a little. For a block that has a direction, s
 - It never breaks blocks, not even wrong ones.
 - Place these by hand: water, lava, fire, lily pads, plants in pots, filled cauldrons, farmland. Text on signs and items in chests are not copied.
 - What neighbours decide is not checked: fence connections, stair corners, which way a rail runs, redstone power.
-- It does not open chests or shulker boxes. It only looks at the first page of `/ah` and `/order`.
+- It does not open chests or shulker boxes. It looks at the first 10 pages of `/ah`, and only at the first page of your orders.
 - The menus and commands were tested on a test server that copies the DonutSMP menus from screenshots, not on the real server.
 - It builds every layer from the one you stand on up and ignores Litematica's render layers.
 - A server can refuse any placement. No client mod can force it.
